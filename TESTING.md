@@ -10,7 +10,7 @@ From the repository root, with the same Python environment that already has Fast
 python -m pip install -r backend/requirements-dev.txt
 ```
 
-That file installs `pytest` and `httpx` only. It does not install Torch or Transformers.
+That file installs `pytest`, `httpx`, and `alembic`. It does not install Torch or Transformers.
 
 The app import also needs the existing API packages: FastAPI, Pydantic, and `python-multipart`. Those are already listed in `backend/requirements.txt`. Do not install that full file just to run tests. It pulls Torch and would change the local ML stack.
 
@@ -23,7 +23,7 @@ cd backend
 python -m pytest
 ```
 
-Expected result on the current code: **33 passed, 1 xfailed**. The xfailed test is deliberate. See "Known defects" below. Configuration tests live in `backend/tests/test_config.py`. Model tests in `backend/tests/test_models.py` inspect SQLAlchemy metadata and do not open a database connection.
+Expected result on the current code: **38 passed, 1 xfailed**. The xfailed test is deliberate. See "Known defects" below. Configuration tests live in `backend/tests/test_config.py`. Model tests in `backend/tests/test_models.py` inspect SQLAlchemy metadata and do not open a database connection. Migration tests in `backend/tests/test_migrations.py` render Alembic SQL offline. They do not apply a migration.
 
 To see the question-answering assertion fail in full:
 
@@ -69,13 +69,51 @@ The build also warns that `experimental.serverActions: true` in `frontend/next.c
 
 No test requires PostgreSQL, Redis, Docker, a GPU, or a network connection.
 
+## Database migrations
+
+Alembic versions the schema that `sql/schema.sql` and the SQLAlchemy models already describe. The baseline revision `initial_schema` creates `documents` and `insights` only. Future schema changes should be new revisions under `backend/alembic/versions/`. Do not edit `sql/schema.sql` to sneak in a change that has no revision.
+
+Alembic reads `DATABASE_URL` through `backend/app/core/config.py`. `backend/alembic.ini` leaves `sqlalchemy.url` empty so a password is not stored in the repository. A missing `DATABASE_URL` raises the same error as the API: CivicLens does not pick a default host.
+
+Docker Compose still mounts `sql/schema.sql` into a new Postgres volume. That creates the same two tables before Alembic runs. Applying `initial_schema` to that volume fails because the tables already exist, and the volume has no `alembic_version` row. Do not point Alembic at it. Do not point it at any other Postgres already running on the machine. Use a dedicated empty CivicLens database, and only after that database has been identified.
+
+These commands do not modify a database:
+
+```powershell
+cd backend
+python -m alembic history
+python -m alembic heads
+python -m alembic show initial_schema
+python -m alembic upgrade head --sql
+python -m alembic downgrade initial_schema:base --sql
+```
+
+`upgrade head --sql` and `downgrade initial_schema:base --sql` print SQL. They do not connect. Review that SQL before applying anything. The upgrade output also creates Alembic's `alembic_version` table. That table is bookkeeping; it is not part of `sql/schema.sql`.
+
+This command writes a new revision file. `--autogenerate` connects so it can compare the database with the models. Run it only against a confirmed CivicLens database, then read the file before anyone applies it.
+
+```powershell
+cd backend
+python -m alembic revision --autogenerate -m "describe the change"
+```
+
+These commands modify the target database. They are not part of the automated suite, and they are not approved against an unknown or production database.
+
+```powershell
+cd backend
+python -m alembic upgrade head
+python -m alembic downgrade initial_schema:base
+```
+
+`upgrade head` applies every unapplied revision. `downgrade initial_schema:base` drops the indexes and tables created by the baseline, and Alembic then removes `alembic_version` because the target is the empty base. Neither command creates a database for you.
+
 ## Tests that need a database later
 
 Not in this suite:
 
 - Saving an upload and reading it back.
 - Asking a question against a row stored for that document id.
-- Alembic migrations and the pipeline loader.
+- Executing Alembic against Postgres, or running the pipeline loader against Postgres.
 
 Add those only against a dedicated CivicLens database, not against whatever is already listening on port 5432.
 
