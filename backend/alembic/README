@@ -1,5 +1,13 @@
 CivicLens migrations live in versions/.
 
-Alembic reads DATABASE_URL from the backend settings. The connection string is not stored in alembic.ini.
+Alembic is the authoritative schema mechanism. sql/schema.sql is historical
+reference only and is not mounted into docker-entrypoint-initdb.d.
 
-Commands and the rule against running them on an unknown database are in TESTING.md.
+Alembic reads DATABASE_URL from the backend settings. The connection string is
+not stored in alembic.ini.
+
+docker-compose.yml runs `alembic upgrade head` in the migrate service before
+the backend starts. Do not run that against a volume that already has tables
+from the old SQL init path.
+
+Commands and the rule against modifying an unknown database are in TESTING.md.

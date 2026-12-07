@@ -1,3 +1,8 @@
+-- Historical reference for the CivicLens application schema.
+-- New databases are created by Alembic (backend/alembic/versions/).
+-- This file is not mounted into docker-entrypoint-initdb.d.
+-- Do not use it to initialize a database that Alembic will also migrate.
+
 CREATE TABLE IF NOT EXISTS documents (
     id SERIAL PRIMARY KEY,
     filename TEXT NOT NULL,
