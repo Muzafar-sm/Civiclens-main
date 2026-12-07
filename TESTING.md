@@ -23,7 +23,7 @@ cd backend
 python -m pytest
 ```
 
-Expected result on the current code: **38 passed, 1 xfailed**. The xfailed test is deliberate. See "Known defects" below. Configuration tests live in `backend/tests/test_config.py`. Model tests in `backend/tests/test_models.py` inspect SQLAlchemy metadata and do not open a database connection. Migration tests in `backend/tests/test_migrations.py` render Alembic SQL offline. They do not apply a migration.
+Expected result on the current code: **41 passed, 1 xfailed**. The xfailed test is deliberate. See "Known defects" below. Configuration tests live in `backend/tests/test_config.py`. Model tests in `backend/tests/test_models.py` inspect SQLAlchemy metadata and do not open a database connection. Migration tests in `backend/tests/test_migrations.py` render Alembic SQL offline and check that Compose no longer initializes tables from `sql/schema.sql`. They do not apply a migration.
 
 To see the question-answering assertion fail in full:
 
@@ -71,13 +71,36 @@ No test requires PostgreSQL, Redis, Docker, a GPU, or a network connection.
 
 ## Database migrations
 
-Alembic versions the schema that `sql/schema.sql` and the SQLAlchemy models already describe. The baseline revision `initial_schema` creates `documents` and `insights` only. Future schema changes should be new revisions under `backend/alembic/versions/`. Do not edit `sql/schema.sql` to sneak in a change that has no revision.
+Alembic is the authoritative schema mechanism. The baseline revision `initial_schema` creates `documents` and `insights`. Future schema changes are new files under `backend/alembic/versions/`. `sql/schema.sql` is historical reference only. Do not use it to initialize a database that Alembic will also migrate, and do not edit it instead of writing a revision.
 
 Alembic reads `DATABASE_URL` through `backend/app/core/config.py`. `backend/alembic.ini` leaves `sqlalchemy.url` empty so a password is not stored in the repository. A missing `DATABASE_URL` raises the same error as the API: CivicLens does not pick a default host.
 
-Docker Compose still mounts `sql/schema.sql` into a new Postgres volume. That creates the same two tables before Alembic runs. Applying `initial_schema` to that volume fails because the tables already exist, and the volume has no `alembic_version` row. Do not point Alembic at it. Do not point it at any other Postgres already running on the machine. Use a dedicated empty CivicLens database, and only after that database has been identified.
+### Fresh Compose database
 
-These commands do not modify a database:
+`docker-compose.yml` no longer mounts `sql/schema.sql` into `docker-entrypoint-initdb.d`. A new `postgres_data` volume starts with an empty database. The `migrate` service then runs `alembic upgrade head` against that database and exits. The `backend` service starts only after `migrate` succeeds. Postgres readiness is checked with `pg_isready` before migrate runs.
+
+Migration is an explicit Compose step. It is not hidden inside FastAPI startup.
+
+```powershell
+docker compose up --build
+```
+
+That command starts containers. It modifies the Compose Postgres volume when migrate runs. Do not run it against a volume that already has application tables from the old SQL init path.
+
+### Existing volumes initialized by `sql/schema.sql`
+
+An older `postgres_data` volume may already contain `documents` and `insights` and have no `alembic_version` row. Do not:
+
+- delete that volume automatically
+- drop its tables automatically
+- run `alembic upgrade head` against it (it will try to create tables that already exist)
+- run `alembic stamp head` automatically
+
+Safe adoption of such a volume is a manual, approved procedure after someone has inspected the live schema: confirm the tables match the models, then stamp the baseline revision so Alembic records that the schema is already present. That stamp is a database write. It is not part of this suite and is not automated.
+
+Do not point Alembic at any other Postgres already listening on the machine unless that database is a dedicated empty CivicLens database you have identified.
+
+### Inspection commands (no database modification)
 
 ```powershell
 cd backend
@@ -88,16 +111,20 @@ python -m alembic upgrade head --sql
 python -m alembic downgrade initial_schema:base --sql
 ```
 
-`upgrade head --sql` and `downgrade initial_schema:base --sql` print SQL. They do not connect. Review that SQL before applying anything. The upgrade output also creates Alembic's `alembic_version` table. That table is bookkeeping; it is not part of `sql/schema.sql`.
+`upgrade head --sql` and `downgrade initial_schema:base --sql` print SQL. They do not connect. Review that SQL before applying anything. The upgrade output also creates Alembic's `alembic_version` table. That table is bookkeeping; it is not part of the application schema document.
 
-This command writes a new revision file. `--autogenerate` connects so it can compare the database with the models. Run it only against a confirmed CivicLens database, then read the file before anyone applies it.
+### Generating a new migration (connects; review the file)
+
+`--autogenerate` connects so it can compare the database with the models. Run it only against a confirmed CivicLens database, then read the generated file before anyone applies it.
 
 ```powershell
 cd backend
 python -m alembic revision --autogenerate -m "describe the change"
 ```
 
-These commands modify the target database. They are not part of the automated suite, and they are not approved against an unknown or production database.
+### Commands that modify a database
+
+These are not part of the automated suite. They are not approved against an unknown or production database.
 
 ```powershell
 cd backend
@@ -105,7 +132,7 @@ python -m alembic upgrade head
 python -m alembic downgrade initial_schema:base
 ```
 
-`upgrade head` applies every unapplied revision. `downgrade initial_schema:base` drops the indexes and tables created by the baseline, and Alembic then removes `alembic_version` because the target is the empty base. Neither command creates a database for you.
+`upgrade head` applies every unapplied revision. `downgrade initial_schema:base` drops the indexes and tables created by the baseline, and Alembic then removes `alembic_version` because the target is the empty base. Neither command creates a database for you. Downgrade is destructive. Use it only on a disposable database that has been approved for that purpose.
 
 ## Tests that need a database later
 

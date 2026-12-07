@@ -32,8 +32,28 @@ services:
       - POSTGRES_USER=admin
       - POSTGRES_PASSWORD=secret
     depends_on:
-      - postgres
-      - redis
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+
+  # Explicit one-shot. Creates application tables on a fresh empty database.
+  # Does not run on application import. Do not point this at a volume that was
+  # initialized by sql/schema.sql; that volume already has the tables and has
+  # no alembic_version row. See TESTING.md.
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    volumes:
+      - ./backend:/app
+    working_dir: /app
+    environment:
+      - DATABASE_URL=postgresql://admin:secret@postgres:5432/civiclens
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   postgres:
     image: postgres:15
@@ -44,8 +64,15 @@ services:
       - POSTGRES_PASSWORD=secret
       - POSTGRES_DB=civiclens
     volumes:
+      # Named volume only. The SQL reference file is not an init script.
+      # Alembic creates the application tables through the migrate service.
       - postgres_data:/var/lib/postgresql/data
-      - ./sql/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d civiclens"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
 
   redis:
     image: redis:7-alpine
