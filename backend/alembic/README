@@ -1,0 +1,5 @@
+CivicLens migrations live in versions/.
+
+Alembic reads DATABASE_URL from the backend settings. The connection string is not stored in alembic.ini.
+
+Commands and the rule against running them on an unknown database are in TESTING.md.
