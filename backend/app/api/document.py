@@ -1,115 +1,157 @@
-from fastapi import APIRouter, UploadFile, File, HTTPException
-from typing import List, Optional, Dict, Any
-import json
-from ..ai.analysis import analyze_document_backend
-import io
+"""Document HTTP API.
 
-# Import Python PDF parsing library
-# You might need to install pdfminer.six: pip install pdfminer.six
-from pdfminer.high_level import extract_text_to_fp
-from pdfminer.layout import LAParams
+Upload persists original bytes and runs synchronous extraction only.
+Ask/summary/sentiment remain placeholders and are unchanged in behavior.
+"""
 
-# Import a library for reading .docx if needed, e.g., python-docx
-# You might need to install python-docx: pip install python-docx
-# import docx
+from __future__ import annotations
 
-# Assuming BaseModel is imported from pydantic
-from pydantic import BaseModel
-import uuid # Import uuid for generating unique IDs
+from datetime import datetime
+from typing import Optional
+
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy.orm import Session
+
+from app.ai.models import ai_models
+from app.database import get_db
+from app.models import Document
+from app.services.ingestion import (
+    DocumentConflictError,
+    DocumentValidationError,
+    DuplicateDocumentError,
+    delete_document,
+    get_document,
+    ingest_upload,
+    list_documents,
+)
 
 router = APIRouter()
 
-class DocumentResponse(BaseModel):
-    id: str
-    title: str
-    summary: str
-    sentiment: Optional[Dict[str, float]] # Use Dict[str, float] for sentiment scores
-    translations: Optional[Dict[str, str]] # Use Dict[str, str] for translations
 
-@router.post("/upload", response_model=DocumentResponse)
-async def upload_document(file: UploadFile = File(...)):
-    """Upload and process a document"""
-    print(f"Backend: Received file upload: {file.filename}, type: {file.content_type}")
-    try:
-        content = await file.read()
-        text = ""
-        
-        # Handle different file types
-        if file.content_type == 'application/pdf':
-            print("Backend: Processing PDF file...")
-            try:
-                # Use pdfminer.six to extract text from PDF bytes
-                output_string = io.StringIO()
-                with io.BytesIO(content) as pdf_file:
-                    extract_text_to_fp(pdf_file, output_string, laparams=LAParams())
-                text = output_string.getvalue()
-                print(f"Backend: PDF parsed, text length: {len(text)}")
-            except Exception as e:
-                print(f"Backend: PDF parsing error: {e}")
-                raise HTTPException(status_code=400, detail=f"Failed to parse PDF file: {e}. Make sure the PDF is not scanned or image-based.")
-        elif file.content_type == 'text/plain':
-            print("Backend: Processing text file...")
-            try:
-                 text = content.decode('utf-8')
-                 print(f"Backend: Text file processed, text length: {len(text)}")
-            except Exception as e:
-                 print(f"Backend: Text file processing error: {e}")
-                 raise HTTPException(status_code=400, detail=f"Failed to process text file: {e}")
-        # Add handling for .doc and .docx if necessary, requires a library like python-docx
-        # elif file.content_type == 'application/msword' or file.content_type == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
-        #     print("Backend: Processing Word file...")
-        #     try:
-        #         doc = docx.Document(io.BytesIO(content))
-        #         text = '\n'.join([paragraph.text for paragraph in doc.paragraphs])
-        #         print(f"Backend: Word file processed, text length: {len(text)}")
-        #     except Exception as e:
-        #         print(f"Backend: Word file processing error: {e}")
-        #         raise HTTPException(status_code=400, detail=f"Failed to process Word file: {e}")
-        else:
-            print(f"Backend: Unsupported file type: {file.content_type}")
-            raise HTTPException(status_code=400, detail="Unsupported file type. Please upload a PDF, Word document, or text file.")
+class DocumentMetadataResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
 
-        if not text or len(text) == 0:
-            print("Backend: No text content found in file.")
-            raise HTTPException(status_code=400, detail="No text content found in file. Please ensure the document contains readable text.")
-
-        # Limit text length (optional, based on model constraints)
-        maxLength = 5000 # Increased max length for backend processing
-        if len(text) > maxLength:
-            print(f"Backend: Text truncated from {len(text)} to {maxLength} characters.")
-            text = text[:maxLength]
+    id: int
+    filename: str
+    status: str
+    content_type: Optional[str]
+    byte_size: int
+    word_count: Optional[int]
+    page_count: Optional[int]
+    ingested_at: datetime
+    updated_at: datetime
+    error_message: Optional[str]
+    raw_text: Optional[str] = None
 
 
-        # Process document with AI models
-        print("Backend: Calling AI analysis function...")
-        analysis_results = analyze_document_backend(text)
-        print("Backend: AI analysis completed.")
-        
-        # TODO: Save document and analysis_results to database
-        # For now, return the analysis results directly
+class DocumentStatusResponse(BaseModel):
+    id: int
+    status: str
+    error_message: Optional[str]
+    updated_at: datetime
 
-        return DocumentResponse(
-            id="doc_" + str(uuid.uuid4()), # Generate a unique ID in the backend
-            title=file.filename,
-            summary=analysis_results.get('summary', 'Summary not available.'),
-            sentiment=analysis_results.get('sentiment'),
-            translations=analysis_results.get('translations')
-        )
-
-    except HTTPException as http_exc:
-        # Re-raise HTTPException so FastAPI handles it
-        raise http_exc
-    except Exception as e:
-        print(f"Backend upload processing error: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to process upload: {e}")
-
-from fastapi import Body
 
 class QuestionRequest(BaseModel):
     question: str
 
-from ..ai.models import ai_models
-from fastapi import Body
+
+def _metadata_response(document: Document, *, include_text: bool = False) -> DocumentMetadataResponse:
+    return DocumentMetadataResponse(
+        id=document.id,
+        filename=document.filename,
+        status=document.status,
+        content_type=document.content_type,
+        byte_size=document.byte_size,
+        word_count=document.word_count,
+        page_count=document.page_count,
+        ingested_at=document.ingested_at,
+        updated_at=document.updated_at,
+        error_message=document.error_message,
+        raw_text=document.raw_text if include_text else None,
+    )
+
+
+@router.post("/upload", response_model=DocumentMetadataResponse, status_code=201)
+async def upload_document(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    """Upload a PDF or TXT file, persist original bytes, and extract text."""
+    data = await file.read()
+    try:
+        document = ingest_upload(
+            db,
+            filename=file.filename,
+            content_type=file.content_type,
+            data=data,
+        )
+    except DuplicateDocumentError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "A document with the same content already exists.",
+                "existing_id": exc.existing_id,
+            },
+        ) from exc
+    except DocumentValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to ingest upload: {exc}",
+        ) from exc
+
+    return _metadata_response(document)
+
+
+@router.get("", response_model=list[DocumentMetadataResponse])
+@router.get("/", response_model=list[DocumentMetadataResponse], include_in_schema=False)
+def list_uploaded_documents(db: Session = Depends(get_db)):
+    documents = list_documents(db)
+    return [_metadata_response(document) for document in documents]
+
+
+@router.get("/{document_id}/status", response_model=DocumentStatusResponse)
+def get_document_status(document_id: int, db: Session = Depends(get_db)):
+    document = get_document(db, document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return DocumentStatusResponse(
+        id=document.id,
+        status=document.status,
+        error_message=document.error_message,
+        updated_at=document.updated_at,
+    )
+
+
+@router.get("/{document_id}", response_model=DocumentMetadataResponse)
+def get_document_detail(
+    document_id: int,
+    include_text: bool = Query(False),
+    db: Session = Depends(get_db),
+):
+    document = get_document(db, document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return _metadata_response(document, include_text=include_text)
+
+
+@router.delete("/{document_id}", status_code=204)
+def remove_document(document_id: int, db: Session = Depends(get_db)):
+    try:
+        delete_document(db, document_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Document not found") from None
+    except DocumentConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to delete document: {exc}",
+        ) from exc
+    return None
+
 
 @router.post("/{document_id}/ask")
 async def ask_question(document_id: str, request: QuestionRequest = Body(...)):
@@ -126,60 +168,54 @@ async def ask_question(document_id: str, request: QuestionRequest = Body(...)):
             "processes and restrictions on registrants contributed to the slow adoption."
         )
 
-        # Get the QA pipeline
         qa_pipeline = ai_models.get_qa_pipeline()
-
-        # Use the QA pipeline to answer the question based on the document text
         qa_result = qa_pipeline(question=question, context=document_text)
 
-        answer = qa_result.get('answer', 'Answer not available.')
-        confidence = qa_result.get('score', 0.0)
+        answer = qa_result.get("answer", "Answer not available.")
+        confidence = qa_result.get("score", 0.0)
 
         print(f"Backend: QA answer generated: {answer} with confidence {confidence}")
 
         return {
             "answer": answer,
-            "confidence": confidence
+            "confidence": confidence,
         }
     except Exception as e:
         print(f"Backend QA error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+
 @router.get("/{document_id}/summary")
 async def get_summary(document_id: str, complexity: str = "citizen"):
     """Get document summary at specified complexity level"""
     try:
-        # TODO: Implement multi-level summarization using stored document content
-        print(f"Backend: Received request for summary of document {document_id} at complexity {complexity}")
-        
-        # Placeholder logic
-        # You would typically load the document content and generate summary based on complexity
-        placeholder_summary = f"This is a placeholder summary for document {document_id} at {complexity} complexity."
-        
+        print(
+            f"Backend: Received request for summary of document {document_id} "
+            f"at complexity {complexity}"
+        )
+        placeholder_summary = (
+            f"This is a placeholder summary for document {document_id} "
+            f"at {complexity} complexity."
+        )
         return {
             "summary": placeholder_summary,
-            "complexity": complexity
+            "complexity": complexity,
         }
     except Exception as e:
         print(f"Backend summary error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+
 @router.get("/{document_id}/sentiment")
 async def get_sentiment(document_id: str):
     """Get sentiment analysis for the document"""
     try:
-        # TODO: Implement sentiment analysis using stored document content
         print(f"Backend: Received request for sentiment of document {document_id}")
-        
-        # Placeholder logic
-        # You would typically load the document content and perform sentiment analysis
-        placeholder_sentiment = {
+        return {
             "positive": 0.6,
             "negative": 0.3,
-            "neutral": 0.1
+            "neutral": 0.1,
         }
-        
-        return placeholder_sentiment
     except Exception as e:
         print(f"Backend sentiment error: {e}")
-        raise HTTPException(status_code=500, detail=str(e)) 
+        raise HTTPException(status_code=500, detail=str(e))

@@ -5,6 +5,7 @@ alembic==1.13.1
 psycopg2-binary==2.9.9
 redis==5.0.1
 python-multipart==0.0.9
+pdfminer.six==20221105
 transformers==4.37.2
 torch==2.0.1
 torchvision==0.15.2

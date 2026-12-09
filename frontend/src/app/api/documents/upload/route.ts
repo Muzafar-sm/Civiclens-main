@@ -3,9 +3,11 @@ import { analyzeDocument } from '@/lib/ai';
 
 
 export const runtime = 'nodejs'; // This is important for file handling
-console.log("🔥 Starting POST upload handler");
-console.trace(); // Print stack trace
 
+/**
+ * Legacy Next.js upload + HF analysis path.
+ * The Analyze UI uploads directly to the FastAPI document API instead.
+ */
 export async function POST(request: Request) {
   try {
     // Check if API key is available

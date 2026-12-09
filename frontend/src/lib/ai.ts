@@ -1,14 +1,17 @@
 import { HfInference } from '@huggingface/inference';
 
-if (!process.env.HUGGINGFACE_API_KEY) {
-  throw new Error('HUGGINGFACE_API_KEY is not set in environment variables');
+/** Lazy client so importing this module does not break Next.js builds without HF config. */
+function getHfClient(): HfInference {
+  const apiKey = process.env.HUGGINGFACE_API_KEY;
+  if (!apiKey) {
+    throw new Error('HUGGINGFACE_API_KEY is not set in environment variables');
+  }
+  return new HfInference(apiKey);
 }
-
-// Initialize the Hugging Face client with your API key
-const hf = new HfInference(process.env.HUGGINGFACE_API_KEY);
 
 export async function analyzeDocument(text: string) {
   try {
+    const hf = getHfClient();
     // Generate summary
     const summaryResponse = await hf.summarization({
       model: 'facebook/bart-large-cnn',
