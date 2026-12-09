@@ -1,151 +1,211 @@
-"use client";
-import React, { useState } from 'react';
-import { Search, Filter, Download, BookOpen, FileText, ChevronDown } from 'lucide-react';
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { FileText, Trash2 } from 'lucide-react';
 import Navbar from '../../../components/Navbar';
 import Footer from '../../../components/Footer';
+import {
+  deleteDocument,
+  formatByteSize,
+  formatTimestamp,
+  listDocuments,
+  statusLabel,
+} from '@/lib/api';
+import { ApiError, DocumentMetadata } from '@/types/documents';
+
+function statusBadgeClass(status: string): string {
+  switch (status) {
+    case 'ready':
+      return 'bg-green-100 text-green-800';
+    case 'needs_ocr':
+      return 'bg-amber-100 text-amber-900';
+    case 'failed':
+      return 'bg-red-100 text-red-800';
+    default:
+      return 'bg-gray-100 text-gray-800';
+  }
+}
 
 const DocumentLibraryPage: React.FC = () => {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [documents, setDocuments] = useState<DocumentMetadata[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
-  const categories = [
-    "All",
-    "Legislation",
-    "Policy Briefs",
-    "Research Papers",
-    "Reports",
-    "Guidelines"
-  ];
-
-  const documents = [
-    {
-      title: "AI Policy Framework 2024",
-      category: "Policy Briefs",
-      date: "March 15, 2024",
-      type: "PDF",
-      size: "2.4 MB",
-      description: "Comprehensive framework for AI governance and regulation."
-    },
-    {
-      title: "Data Privacy Legislation Review",
-      category: "Legislation",
-      date: "March 10, 2024",
-      type: "PDF",
-      size: "1.8 MB",
-      description: "Analysis of current data privacy laws and proposed changes."
-    },
-    {
-      title: "Civic Technology Impact Study",
-      category: "Research Papers",
-      date: "March 5, 2024",
-      type: "PDF",
-      size: "3.2 MB",
-      description: "Study on the impact of technology on civic engagement."
+  const loadDocuments = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const rows = await listDocuments();
+      setDocuments(rows);
+    } catch (err) {
+      setDocuments([]);
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Failed to load documents'
+      );
+    } finally {
+      setLoading(false);
     }
-  ];
+  }, []);
 
-  const filteredDocuments = documents.filter(doc => {
-    const matchesSearch = doc.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                         doc.description.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory = selectedCategory === 'All' || doc.category === selectedCategory;
-    return matchesSearch && matchesCategory;
-  });
+  useEffect(() => {
+    void loadDocuments();
+  }, [loadDocuments]);
+
+  const handleDelete = async (doc: DocumentMetadata) => {
+    const confirmed = window.confirm(
+      `Delete “${doc.filename}” (ID ${doc.id})? This cannot be undone.`
+    );
+    if (!confirmed) return;
+
+    setActionError(null);
+    setDeletingId(doc.id);
+    try {
+      await deleteDocument(doc.id);
+      setDocuments((current) => current.filter((item) => item.id !== doc.id));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setActionError(
+          err.message ||
+            `Document ${doc.id} cannot be deleted because related insights exist.`
+        );
+      } else {
+        setActionError(
+          err instanceof Error ? err.message : 'Failed to delete document'
+        );
+      }
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   return (
     <>
-    <Navbar />
-    <div className="min-h-screen bg-gray-50 py-12">
-      <div className="container mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="max-w-6xl mx-auto">
-          <h1 className="text-4xl font-bold text-primary-800 mb-8">Document Library</h1>
+      <Navbar />
+      <div className="min-h-screen bg-gray-50 py-12">
+        <div className="container mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="max-w-5xl mx-auto">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
+              <h1 className="text-4xl font-bold text-primary-800">
+                Document Library
+              </h1>
+              <Link
+                href="/analyze"
+                className="inline-flex items-center justify-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+              >
+                Upload document
+              </Link>
+            </div>
 
-          {/* Search and Filter Section */}
-          <div className="bg-white rounded-lg shadow-lg p-6 mb-8">
-            <div className="flex flex-col md:flex-row gap-4">
-              <div className="flex-1">
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
-                  <input
-                    type="text"
-                    placeholder="Search documents..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  />
-                </div>
+            {actionError && (
+              <div
+                className="mb-6 p-4 bg-amber-50 text-amber-900 rounded-lg border border-amber-200"
+                role="alert"
+              >
+                {actionError}
               </div>
-              <div className="relative">
-                <select
-                  value={selectedCategory}
-                  onChange={(e) => setSelectedCategory(e.target.value)}
-                  className="appearance-none pl-4 pr-10 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
+            )}
+
+            {loading && (
+              <div className="bg-white rounded-lg shadow p-8 text-center text-gray-600">
+                Loading documents…
+              </div>
+            )}
+
+            {!loading && error && (
+              <div
+                className="bg-white rounded-lg shadow p-8 text-center"
+                role="alert"
+              >
+                <p className="text-red-700 mb-4">{error}</p>
+                <button
+                  type="button"
+                  onClick={() => void loadDocuments()}
+                  className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
                 >
-                  {categories.map((category) => (
-                    <option key={category} value={category}>
-                      {category}
-                    </option>
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {!loading && !error && documents.length === 0 && (
+              <div className="bg-white rounded-lg shadow p-8 text-center text-gray-600">
+                <FileText className="w-10 h-10 mx-auto mb-3 text-gray-400" />
+                <p className="mb-2">No documents have been uploaded yet.</p>
+                <Link href="/analyze" className="text-blue-600 hover:underline">
+                  Upload your first document
+                </Link>
+              </div>
+            )}
+
+            {!loading && !error && documents.length > 0 && (
+              <div className="bg-white rounded-lg shadow overflow-hidden">
+                <ul className="divide-y divide-gray-200">
+                  {documents.map((doc) => (
+                    <li
+                      key={doc.id}
+                      className="p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 mb-1">
+                          <Link
+                            href={`/documents/${doc.id}`}
+                            className="text-lg font-semibold text-gray-900 hover:text-blue-700 truncate"
+                          >
+                            {doc.filename}
+                          </Link>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-xs font-medium ${statusBadgeClass(doc.status)}`}
+                          >
+                            {statusLabel(doc.status)}
+                          </span>
+                        </div>
+                        <p className="text-sm text-gray-500">
+                          ID {doc.id} · {formatByteSize(doc.byte_size)} ·{' '}
+                          {formatTimestamp(doc.ingested_at)}
+                          {doc.word_count != null ? ` · ${doc.word_count} words` : ''}
+                          {doc.page_count != null ? ` · ${doc.page_count} pages` : ''}
+                        </p>
+                        {doc.error_message && (
+                          <p className="text-sm text-red-700 mt-1">
+                            {doc.error_message}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <Link
+                          href={`/documents/${doc.id}`}
+                          className="text-sm font-medium text-blue-600 hover:text-blue-800"
+                        >
+                          View
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => void handleDelete(doc)}
+                          disabled={deletingId === doc.id}
+                          className="inline-flex items-center gap-1 text-sm font-medium text-red-600 hover:text-red-800 disabled:opacity-50"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                          {deletingId === doc.id ? 'Deleting…' : 'Delete'}
+                        </button>
+                      </div>
+                    </li>
                   ))}
-                </select>
-                <ChevronDown className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none" />
+                </ul>
               </div>
-            </div>
-          </div>
-
-          {/* Documents Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredDocuments.map((doc, index) => (
-              <div key={index} className="bg-white rounded-lg shadow-lg overflow-hidden">
-                <div className="p-6">
-                  <div className="flex items-center justify-between mb-4">
-                    <span className="px-3 py-1 bg-primary-100 text-primary-600 rounded-full text-sm">
-                      {doc.category}
-                    </span>
-                    <span className="text-sm text-gray-500">{doc.date}</span>
-                  </div>
-                  <h3 className="text-xl font-semibold text-gray-800 mb-2">{doc.title}</h3>
-                  <p className="text-gray-600 mb-4">{doc.description}</p>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center text-sm text-gray-500">
-                      <FileText className="w-4 h-4 mr-2" />
-                      {doc.type} • {doc.size}
-                    </div>
-                    <button className="flex items-center text-primary-600 hover:text-primary-700">
-                      <Download className="w-4 h-4 mr-2" />
-                      Download
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Quick Access Section */}
-          <div className="mt-12">
-            <h2 className="text-2xl font-semibold text-gray-800 mb-6">Quick Access</h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <div className="bg-white rounded-lg shadow-lg p-6">
-                <BookOpen className="w-8 h-8 text-primary-600 mb-4" />
-                <h3 className="text-lg font-semibold text-gray-800 mb-2">Recent Documents</h3>
-                <p className="text-gray-600">Access your recently viewed documents</p>
-              </div>
-              <div className="bg-white rounded-lg shadow-lg p-6">
-                <FileText className="w-8 h-8 text-primary-600 mb-4" />
-                <h3 className="text-lg font-semibold text-gray-800 mb-2">Popular Documents</h3>
-                <p className="text-gray-600">Most downloaded and viewed documents</p>
-              </div>
-              <div className="bg-white rounded-lg shadow-lg p-6">
-                <Filter className="w-8 h-8 text-primary-600 mb-4" />
-                <h3 className="text-lg font-semibold text-gray-800 mb-2">Advanced Search</h3>
-                <p className="text-gray-600">Use advanced filters to find specific documents</p>
-              </div>
-            </div>
+            )}
           </div>
         </div>
       </div>
-    </div>
-    <Footer />
+      <Footer />
     </>
   );
 };
 
-export default DocumentLibraryPage; 
+export default DocumentLibraryPage;

@@ -20,6 +20,8 @@ _ENV_FILE = _REPO_ROOT / ".env"
 
 _LOG_LEVELS = {"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"}
 _POSTGRES_SCHEMES = ("postgresql://", "postgresql+psycopg2://")
+_DEFAULT_DOCUMENT_STORAGE_DIR = _REPO_ROOT / ".data" / "documents"
+_DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 
 class Settings(BaseSettings):
@@ -41,6 +43,9 @@ class Settings(BaseSettings):
     database_url: str | None = None
     cors_origins: str = "*"
     log_level: str = "INFO"
+    # Local default is repo/.data/documents. Compose sets /data/documents.
+    document_storage_dir: str = str(_DEFAULT_DOCUMENT_STORAGE_DIR)
+    max_upload_bytes: int = _DEFAULT_MAX_UPLOAD_BYTES
 
     @field_validator("app_name", "api_host")
     @classmethod
@@ -87,6 +92,21 @@ class Settings(BaseSettings):
             allowed = ", ".join(sorted(_LOG_LEVELS))
             raise ValueError(f"LOG_LEVEL must be one of: {allowed}")
         return normalized
+
+    @field_validator("document_storage_dir")
+    @classmethod
+    def storage_dir_not_empty(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("DOCUMENT_STORAGE_DIR must not be empty")
+        return text
+
+    @field_validator("max_upload_bytes")
+    @classmethod
+    def upload_limit_positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("MAX_UPLOAD_BYTES must be greater than 0")
+        return value
 
     @property
     def cors_origin_list(self) -> list[str]:

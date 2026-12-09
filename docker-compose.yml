@@ -23,8 +23,12 @@ services:
       - "8000:8000"
     volumes:
       - ./backend:/app
+      # Survives backend container recreation. Not mounted on migrate.
+      - document_storage:/data/documents
     environment:
       - DATABASE_URL=postgresql://admin:secret@postgres:5432/civiclens
+      - DOCUMENT_STORAGE_DIR=/data/documents
+      - MAX_UPLOAD_BYTES=10485760
       - REDIS_URL=redis://redis:6379
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432
@@ -92,3 +96,4 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  document_storage:

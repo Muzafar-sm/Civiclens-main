@@ -34,6 +34,21 @@ def test_compose_runs_alembic_before_backend():
     assert migrate_index > 0
 
 
+def test_compose_mounts_document_storage_on_backend_only():
+    backend_block_start = _COMPOSE.index("backend:")
+    backend_block_end = _COMPOSE.index("\n  migrate:")
+    backend_block = _COMPOSE[backend_block_start:backend_block_end]
+    migrate_block_start = _COMPOSE.index("\n  migrate:")
+    migrate_block_end = _COMPOSE.index("\n  postgres:")
+    migrate_block = _COMPOSE[migrate_block_start:migrate_block_end]
+
+    assert "document_storage:/data/documents" in backend_block
+    assert "DOCUMENT_STORAGE_DIR=/data/documents" in backend_block
+    assert "document_storage:/data/documents" not in migrate_block
+    assert "\n  document_storage:" in _COMPOSE
+    assert "postgres_data:" in _COMPOSE
+
+
 def test_schema_sql_is_reference_only():
     assert "Historical reference" in _SCHEMA
     assert "Alembic" in _SCHEMA

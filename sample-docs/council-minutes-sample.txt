@@ -1,0 +1,13 @@
+﻿City Council Meeting Minutes — Sample for CivicLens testing
+
+Date: March 12, 2024
+Subject: Library hours and zoning update
+
+The council approved longer library hours on Tuesday. Members also discussed a zoning proposal for the downtown corridor. Public comment focused on transit access and small-business permits.
+
+Action items:
+1. Publish the revised library schedule.
+2. Schedule a zoning workshop for April.
+3. Circulate the draft ordinance to neighborhood associations.
+
+This plain-text file is intentionally short and under 10 MB so it can be used to verify upload, extraction, listing, detail, and delete.

@@ -1,0 +1,23 @@
+# Stage D verification only. Used with:
+#   docker compose -p civiclens_stage_d -f docker-compose.yml -f docker-compose.stage-d.verify.yml ...
+# Does not replace named volume definitions; the -p project name isolates them.
+# Host ports avoid 5432 / 55432 / 6379 collisions on this machine.
+
+services:
+  postgres:
+    ports: !override
+      - "55433:5432"
+
+  redis:
+    ports: !override
+      - "56379:6379"
+
+  backend:
+    ports: !override
+      - "18000:8000"
+
+  frontend:
+    profiles: ["full-stack"]
+
+  mlflow:
+    profiles: ["full-stack"]

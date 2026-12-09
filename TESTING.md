@@ -23,7 +23,7 @@ cd backend
 python -m pytest
 ```
 
-Expected result on the current code: **41 passed, 1 xfailed**. The xfailed test is deliberate. See "Known defects" below. Configuration tests live in `backend/tests/test_config.py`. Model tests in `backend/tests/test_models.py` inspect SQLAlchemy metadata and do not open a database connection. Migration tests in `backend/tests/test_migrations.py` render Alembic SQL offline and check that Compose no longer initializes tables from `sql/schema.sql`. They do not apply a migration.
+Expected result on the current code: **pytest green with 1 xfailed**. The xfailed test is deliberate. See "Known defects" below. Configuration tests live in `backend/tests/test_config.py`. Model tests in `backend/tests/test_models.py` inspect SQLAlchemy metadata and do not open a database connection. Migration tests in `backend/tests/test_migrations.py` render Alembic SQL offline and check that Compose no longer initializes tables from `sql/schema.sql`. They do not apply a migration. Storage and extraction unit tests cover local filesystem keys and PDF/TXT extraction without calling AI models.
 
 To see the question-answering assertion fail in full:
 

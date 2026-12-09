@@ -4,6 +4,8 @@ Each test builds ``Settings`` with ``_env_file=None`` so a developer ``.env``
 cannot change the result. Nothing in this module opens a socket.
 """
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -20,6 +22,8 @@ _SETTINGS_ENV = (
     "DATABASE_URL",
     "CORS_ORIGINS",
     "LOG_LEVEL",
+    "DOCUMENT_STORAGE_DIR",
+    "MAX_UPLOAD_BYTES",
 )
 
 
@@ -43,6 +47,10 @@ def test_default_configuration(clean_env):
     assert settings.database_url is None
     assert settings.cors_origin_list == ["*"]
     assert settings.log_level == "INFO"
+    assert settings.document_storage_dir.endswith(
+        str(Path(".data") / "documents")
+    ) or settings.document_storage_dir.replace("\\", "/").endswith(".data/documents")
+    assert settings.max_upload_bytes == 10 * 1024 * 1024
 
 
 def test_environment_overrides(clean_env, monkeypatch):
@@ -54,6 +62,8 @@ def test_environment_overrides(clean_env, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", _UNIT_DATABASE_URL)
     monkeypatch.setenv("CORS_ORIGINS", "http://localhost:3000, https://example.test")
     monkeypatch.setenv("LOG_LEVEL", "debug")
+    monkeypatch.setenv("DOCUMENT_STORAGE_DIR", "/data/documents")
+    monkeypatch.setenv("MAX_UPLOAD_BYTES", "10485760")
 
     settings = Settings(_env_file=None)
 
@@ -65,6 +75,8 @@ def test_environment_overrides(clean_env, monkeypatch):
     assert settings.database_url == _UNIT_DATABASE_URL
     assert settings.cors_origin_list == ["http://localhost:3000", "https://example.test"]
     assert settings.log_level == "DEBUG"
+    assert settings.document_storage_dir == "/data/documents"
+    assert settings.max_upload_bytes == 10485760
 
 
 def test_postgresql_psycopg_scheme_is_valid(clean_env):
@@ -88,6 +100,9 @@ def test_postgresql_psycopg_scheme_is_valid(clean_env):
         ("cors_origins", " , "),
         ("app_name", "  "),
         ("api_host", ""),
+        ("document_storage_dir", "  "),
+        ("max_upload_bytes", 0),
+        ("max_upload_bytes", -1),
     ],
 )
 def test_invalid_configuration_is_rejected(clean_env, field, value):

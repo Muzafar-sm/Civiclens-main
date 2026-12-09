@@ -1,4 +1,4 @@
-"""Tables defined in sql/schema.sql.
+"""Tables defined in sql/schema.sql plus ingestion fields from later revisions.
 
 These classes describe the database. API responses stay in the route's
 Pydantic models and are not these classes.
@@ -16,7 +16,11 @@ from app.database import Base
 
 class Document(Base):
     __tablename__ = "documents"
-    __table_args__ = (Index("idx_documents_ingested_at", "ingested_at"),)
+    __table_args__ = (
+        Index("idx_documents_ingested_at", "ingested_at"),
+        Index("idx_documents_content_hash", "content_hash"),
+        Index("ix_documents_storage_key", "storage_key", unique=True),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     filename: Mapped[str] = mapped_column(Text, nullable=False)
@@ -25,6 +29,14 @@ class Document(Base):
     raw_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     word_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    storage_key: Mapped[str] = mapped_column(Text, nullable=False)
+    content_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=False), nullable=False)
 
     insights: Mapped[list["Insight"]] = relationship(back_populates="document")
 

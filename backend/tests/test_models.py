@@ -39,6 +39,13 @@ def test_documents_table_matches_schema():
         "raw_text",
         "word_count",
         "page_count",
+        "status",
+        "storage_key",
+        "content_type",
+        "byte_size",
+        "content_hash",
+        "error_message",
+        "updated_at",
     ]
     assert isinstance(table.c.filename.type, Text)
     assert table.c.filename.nullable is False
@@ -53,8 +60,36 @@ def test_documents_table_matches_schema():
     assert table.c.word_count.nullable is True
     assert isinstance(table.c.page_count.type, Integer)
     assert table.c.page_count.nullable is True
+    assert isinstance(table.c.status.type, Text)
+    assert table.c.status.nullable is False
+    assert isinstance(table.c.storage_key.type, Text)
+    assert table.c.storage_key.nullable is False
+    assert isinstance(table.c.content_type.type, Text)
+    assert table.c.content_type.nullable is True
+    assert isinstance(table.c.byte_size.type, Integer)
+    assert table.c.byte_size.nullable is False
+    assert isinstance(table.c.content_hash.type, Text)
+    assert table.c.content_hash.nullable is False
+    assert table.c.content_hash.unique is not True
+    assert isinstance(table.c.error_message.type, Text)
+    assert table.c.error_message.nullable is True
+    assert isinstance(table.c.updated_at.type, DateTime)
+    assert table.c.updated_at.type.timezone is False
+    assert table.c.updated_at.nullable is False
     assert table.c.filename.unique is not True
-    assert {index.name for index in table.indexes} == {"idx_documents_ingested_at"}
+    assert {index.name for index in table.indexes} == {
+        "idx_documents_ingested_at",
+        "idx_documents_content_hash",
+        "ix_documents_storage_key",
+    }
+    storage_key_index = next(
+        index for index in table.indexes if index.name == "ix_documents_storage_key"
+    )
+    assert storage_key_index.unique is True
+    content_hash_index = next(
+        index for index in table.indexes if index.name == "idx_documents_content_hash"
+    )
+    assert content_hash_index.unique is False
     assert "title" not in table.c
     assert "content" not in table.c
 

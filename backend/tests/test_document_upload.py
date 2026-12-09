@@ -1,3 +1,8 @@
+import hashlib
+
+from unittest.mock import patch
+
+
 def test_upload_without_file_returns_validation_error(client, mock_analysis):
     response = client.post("/api/documents/upload")
 
@@ -35,24 +40,46 @@ def test_empty_text_file_returns_400(client, mock_analysis):
     )
 
     assert response.status_code == 400
-    assert "No text content" in response.json()["detail"]
+    assert "Empty" in response.json()["detail"]
     assert mock_analysis == []
 
 
-def test_text_upload_returns_analysis_contract(client, mock_analysis):
+def test_text_upload_persists_metadata_without_ai(client, mock_analysis, storage_dir):
     source = "The council approved longer library hours on Tuesday."
+    payload = source.encode("utf-8")
 
     response = client.post(
         "/api/documents/upload",
-        files={"file": ("note.txt", source.encode("utf-8"), "text/plain")},
+        files={"file": ("note.txt", payload, "text/plain")},
     )
 
-    assert response.status_code == 200
+    assert response.status_code == 201
     body = response.json()
-    assert set(body) == {"id", "title", "summary", "sentiment", "translations"}
-    assert body["id"].startswith("doc_")
-    assert body["title"] == "note.txt"
-    assert body["summary"] == "fixture-summary"
-    assert body["sentiment"] == {"positive": 0.25, "negative": 0.25, "neutral": 0.5}
-    assert body["translations"] == {"es": "fixture-es", "fr": "fixture-fr"}
-    assert mock_analysis == [source]
+    assert set(body) >= {
+        "id",
+        "filename",
+        "status",
+        "content_type",
+        "byte_size",
+        "word_count",
+        "page_count",
+        "ingested_at",
+        "updated_at",
+        "error_message",
+    }
+    assert "summary" not in body
+    assert "sentiment" not in body
+    assert "translations" not in body
+    assert isinstance(body["id"], int)
+    assert body["filename"] == "note.txt"
+    assert body["status"] == "ready"
+    assert body["content_type"] == "text/plain"
+    assert body["byte_size"] == len(payload)
+    assert body["word_count"] == 8
+    assert body["page_count"] is None
+    assert mock_analysis == []
+
+    stored = list(storage_dir.rglob("note.txt"))
+    assert len(stored) == 1
+    assert stored[0].read_bytes() == payload
+    assert hashlib.sha256(payload).hexdigest()
