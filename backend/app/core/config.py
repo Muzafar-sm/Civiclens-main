@@ -22,6 +22,9 @@ _LOG_LEVELS = {"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"}
 _POSTGRES_SCHEMES = ("postgresql://", "postgresql+psycopg2://")
 _DEFAULT_DOCUMENT_STORAGE_DIR = _REPO_ROOT / ".data" / "documents"
 _DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+# Configurable default; override with OPENAI_MODEL. Not assumed permanently valid.
+_DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+_DEFAULT_OPENAI_TIMEOUT = 60.0
 
 
 class Settings(BaseSettings):
@@ -46,6 +49,10 @@ class Settings(BaseSettings):
     # Local default is repo/.data/documents. Compose sets /data/documents.
     document_storage_dir: str = str(_DEFAULT_DOCUMENT_STORAGE_DIR)
     max_upload_bytes: int = _DEFAULT_MAX_UPLOAD_BYTES
+    # Optional. Required only when OpenAIAnalysisProvider is used.
+    openai_api_key: str | None = None
+    openai_model: str = _DEFAULT_OPENAI_MODEL
+    openai_timeout: float = _DEFAULT_OPENAI_TIMEOUT
 
     @field_validator("app_name", "api_host")
     @classmethod
@@ -106,6 +113,29 @@ class Settings(BaseSettings):
     def upload_limit_positive(cls, value: int) -> int:
         if value <= 0:
             raise ValueError("MAX_UPLOAD_BYTES must be greater than 0")
+        return value
+
+    @field_validator("openai_api_key")
+    @classmethod
+    def openai_key_optional(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = value.strip()
+        return text or None
+
+    @field_validator("openai_model")
+    @classmethod
+    def openai_model_not_empty(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("OPENAI_MODEL must not be empty")
+        return text
+
+    @field_validator("openai_timeout")
+    @classmethod
+    def openai_timeout_positive(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("OPENAI_TIMEOUT must be greater than 0")
         return value
 
     @property

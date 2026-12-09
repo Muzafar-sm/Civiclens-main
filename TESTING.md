@@ -23,7 +23,7 @@ cd backend
 python -m pytest
 ```
 
-Expected result on the current code: **pytest green with 1 xfailed**. The xfailed test is deliberate. See "Known defects" below. Configuration tests live in `backend/tests/test_config.py`. Model tests in `backend/tests/test_models.py` inspect SQLAlchemy metadata and do not open a database connection. Migration tests in `backend/tests/test_migrations.py` render Alembic SQL offline and check that Compose no longer initializes tables from `sql/schema.sql`. They do not apply a migration. Storage and extraction unit tests cover local filesystem keys and PDF/TXT extraction without calling AI models.
+Expected result on the current code: **pytest green with 1 xfailed**. The xfailed test is deliberate. See "Known defects" below. Configuration tests live in `backend/tests/test_config.py`. Model tests in `backend/tests/test_models.py` inspect SQLAlchemy metadata and do not open a database connection. Migration tests in `backend/tests/test_migrations.py` render Alembic SQL offline and check that Compose no longer initializes tables from `sql/schema.sql`. They do not apply a migration. Storage and extraction unit tests cover local filesystem keys and PDF/TXT extraction without calling AI models. Provider tests in `backend/tests/test_openai_provider.py` mock the OpenAI SDK and never call the network.
 
 To see the question-answering assertion fail in full:
 
@@ -107,11 +107,42 @@ cd backend
 python -m alembic history
 python -m alembic heads
 python -m alembic show initial_schema
+python -m alembic show add_insight_analysis_fields
 python -m alembic upgrade head --sql
+python -m alembic downgrade add_insight_analysis_fields:add_document_ingestion_fields --sql
 python -m alembic downgrade initial_schema:base --sql
 ```
 
-`upgrade head --sql` and `downgrade initial_schema:base --sql` print SQL. They do not connect. Review that SQL before applying anything. The upgrade output also creates Alembic's `alembic_version` table. That table is bookkeeping; it is not part of the application schema document.
+`upgrade head --sql` and the `downgrade … --sql` forms print SQL. They do not connect. Review that SQL before applying anything. The upgrade output also creates Alembic's `alembic_version` table. That table is bookkeeping; it is not part of the application schema document.
+
+### Phase 1D.1 insight analysis fields
+
+Revision `add_insight_analysis_fields` adds nullable columns on `insights` (`result_json` JSONB, analysis metadata, `error_message`, `completed_at`) plus index `idx_insights_document_id_generated_at`. It does not backfill status on legacy pipeline rows.
+
+Apply against a dedicated CivicLens database only:
+
+```powershell
+cd backend
+$env:DATABASE_URL = "postgresql://USER:PASSWORD@HOST:PORT/civiclens"
+python -m alembic upgrade head
+```
+
+Downgrade only the new revision:
+
+```powershell
+python -m alembic downgrade add_document_ingestion_fields
+```
+
+### OpenAI provider (no real calls in CI)
+
+Set `OPENAI_API_KEY`, optional `OPENAI_MODEL` (default `gpt-4o-mini`), optional `OPENAI_TIMEOUT` (default `60`). Startup does not require these. Provider unit tests mock the SDK:
+
+```powershell
+cd backend
+python -m pytest tests/test_openai_provider.py tests/test_analysis_schemas.py tests/test_insight_analysis_fields.py -q
+```
+
+When analysis is later invoked against OpenAI, extracted document text is sent to a hosted provider. Retention and data handling follow OpenAI's applicable terms and your account settings—do not assume zero retention.
 
 ### Generating a new migration (connects; review the file)
 

@@ -7,11 +7,16 @@ Pydantic models and are not these classes.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, Text
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+
+# JSONB on PostgreSQL; plain JSON on SQLite test databases.
+_InsightJSON = JSON().with_variant(JSONB(astext_type=Text()), "postgresql")
 
 
 class Document(Base):
@@ -43,7 +48,10 @@ class Document(Base):
 
 class Insight(Base):
     __tablename__ = "insights"
-    __table_args__ = (Index("idx_insights_document_id", "document_id"),)
+    __table_args__ = (
+        Index("idx_insights_document_id", "document_id"),
+        Index("idx_insights_document_id_generated_at", "document_id", "generated_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     document_id: Mapped[int] = mapped_column(
@@ -54,5 +62,15 @@ class Insight(Base):
     sentiment_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     model_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=False), nullable=False)
+
+    result_json: Mapped[dict[str, Any] | None] = mapped_column(_InsightJSON, nullable=True)
+    analysis_status: Mapped[str | None] = mapped_column(String(), nullable=True)
+    provider: Mapped[str | None] = mapped_column(String(), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(), nullable=True)
+    input_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=False), nullable=True
+    )
 
     document: Mapped[Document] = relationship(back_populates="insights")

@@ -109,6 +109,13 @@ def test_insights_table_matches_schema():
         "sentiment_score",
         "model_name",
         "generated_at",
+        "result_json",
+        "analysis_status",
+        "provider",
+        "prompt_version",
+        "input_hash",
+        "error_message",
+        "completed_at",
     ]
     assert len(foreign_keys) == 1
     assert foreign_keys[0].column.table.name == "documents"
@@ -125,7 +132,17 @@ def test_insights_table_matches_schema():
     assert isinstance(table.c.generated_at.type, DateTime)
     assert table.c.generated_at.type.timezone is False
     assert table.c.generated_at.nullable is False
-    assert {index.name for index in table.indexes} == {"idx_insights_document_id"}
+    assert table.c.result_json.nullable is True
+    assert table.c.analysis_status.nullable is True
+    assert table.c.provider.nullable is True
+    assert table.c.prompt_version.nullable is True
+    assert table.c.input_hash.nullable is True
+    assert table.c.error_message.nullable is True
+    assert table.c.completed_at.nullable is True
+    assert {index.name for index in table.indexes} == {
+        "idx_insights_document_id",
+        "idx_insights_document_id_generated_at",
+    }
 
 
 def test_models_share_backend_metadata():

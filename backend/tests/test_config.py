@@ -24,6 +24,9 @@ _SETTINGS_ENV = (
     "LOG_LEVEL",
     "DOCUMENT_STORAGE_DIR",
     "MAX_UPLOAD_BYTES",
+    "OPENAI_API_KEY",
+    "OPENAI_MODEL",
+    "OPENAI_TIMEOUT",
 )
 
 
@@ -51,6 +54,21 @@ def test_default_configuration(clean_env):
         str(Path(".data") / "documents")
     ) or settings.document_storage_dir.replace("\\", "/").endswith(".data/documents")
     assert settings.max_upload_bytes == 10 * 1024 * 1024
+    assert settings.openai_api_key is None
+    assert settings.openai_model == "gpt-4o-mini"
+    assert settings.openai_timeout == 60.0
+
+
+def test_openai_settings_optional_and_overridable(clean_env, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", " sk-test-placeholder ")
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-4o")
+    monkeypatch.setenv("OPENAI_TIMEOUT", "45.5")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.openai_api_key == "sk-test-placeholder"
+    assert settings.openai_model == "gpt-4o"
+    assert settings.openai_timeout == 45.5
 
 
 def test_environment_overrides(clean_env, monkeypatch):
@@ -103,6 +121,9 @@ def test_postgresql_psycopg_scheme_is_valid(clean_env):
         ("document_storage_dir", "  "),
         ("max_upload_bytes", 0),
         ("max_upload_bytes", -1),
+        ("openai_model", "  "),
+        ("openai_timeout", 0),
+        ("openai_timeout", -1),
     ],
 )
 def test_invalid_configuration_is_rejected(clean_env, field, value):
