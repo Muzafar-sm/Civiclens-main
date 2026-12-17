@@ -36,7 +36,7 @@ function statusStyles(status: string): string {
 function statusExplanation(status: string): string {
   switch (status) {
     case 'ready':
-      return 'Text was extracted successfully. AI analysis is not run during upload.';
+      return 'Text was extracted successfully. AI analysis is not run during upload — open the document details page to analyse explicitly.';
     case 'needs_ocr':
       return 'The file was saved, but no extractable text was found. OCR is not available in this release.';
     case 'failed':
@@ -186,7 +186,9 @@ export default function AnalyzePage() {
                     href={`/documents/${document.id}`}
                     className="inline-flex items-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
                   >
-                    View document details
+                    {document.status === 'ready'
+                      ? 'Open document to analyse'
+                      : 'View document details'}
                   </Link>
                   <Link
                     href="/documents"

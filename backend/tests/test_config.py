@@ -24,6 +24,15 @@ _SETTINGS_ENV = (
     "LOG_LEVEL",
     "DOCUMENT_STORAGE_DIR",
     "MAX_UPLOAD_BYTES",
+    "OPENAI_API_KEY",
+    "OPENAI_MODEL",
+    "OPENAI_TIMEOUT",
+    "ANALYSIS_CHUNK_SIZE",
+    "ANALYSIS_CHUNK_OVERLAP",
+    "ANALYSIS_MAX_CHUNKS",
+    "ANALYSIS_MAX_PROVIDER_CALLS",
+    "ANALYSIS_MAX_OUTPUT_TOKENS",
+    "ANALYSIS_CHARS_PER_TOKEN",
 )
 
 
@@ -51,6 +60,54 @@ def test_default_configuration(clean_env):
         str(Path(".data") / "documents")
     ) or settings.document_storage_dir.replace("\\", "/").endswith(".data/documents")
     assert settings.max_upload_bytes == 10 * 1024 * 1024
+    assert settings.openai_api_key is None
+    assert settings.openai_model == "gpt-4o-mini"
+    assert settings.openai_timeout == 60.0
+    assert settings.analysis_chunk_size == 4000
+    assert settings.analysis_chunk_overlap == 400
+    assert settings.analysis_max_chunks == 40
+    assert settings.analysis_max_provider_calls == 45
+    assert settings.analysis_max_output_tokens == 4096
+    assert settings.analysis_chars_per_token == 4.0
+
+
+def test_openai_settings_optional_and_overridable(clean_env, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", " sk-test-placeholder ")
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-4o")
+    monkeypatch.setenv("OPENAI_TIMEOUT", "45.5")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.openai_api_key == "sk-test-placeholder"
+    assert settings.openai_model == "gpt-4o"
+    assert settings.openai_timeout == 45.5
+
+
+def test_analysis_settings_overridable(clean_env, monkeypatch):
+    monkeypatch.setenv("ANALYSIS_CHUNK_SIZE", "2000")
+    monkeypatch.setenv("ANALYSIS_CHUNK_OVERLAP", "200")
+    monkeypatch.setenv("ANALYSIS_MAX_CHUNKS", "10")
+    monkeypatch.setenv("ANALYSIS_MAX_PROVIDER_CALLS", "12")
+    monkeypatch.setenv("ANALYSIS_MAX_OUTPUT_TOKENS", "2048")
+    monkeypatch.setenv("ANALYSIS_CHARS_PER_TOKEN", "3.5")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.analysis_chunk_size == 2000
+    assert settings.analysis_chunk_overlap == 200
+    assert settings.analysis_max_chunks == 10
+    assert settings.analysis_max_provider_calls == 12
+    assert settings.analysis_max_output_tokens == 2048
+    assert settings.analysis_chars_per_token == 3.5
+
+
+def test_analysis_overlap_must_be_smaller_than_chunk_size(clean_env):
+    with pytest.raises(ValidationError):
+        Settings(
+            _env_file=None,
+            analysis_chunk_size=1000,
+            analysis_chunk_overlap=1000,
+        )
 
 
 def test_environment_overrides(clean_env, monkeypatch):
@@ -103,13 +160,25 @@ def test_postgresql_psycopg_scheme_is_valid(clean_env):
         ("document_storage_dir", "  "),
         ("max_upload_bytes", 0),
         ("max_upload_bytes", -1),
+        ("openai_model", "  "),
+        ("openai_timeout", 0),
+        ("openai_timeout", -1),
+        ("analysis_chunk_size", 0),
+        ("analysis_chunk_overlap", -1),
+        ("analysis_max_chunks", 0),
+        ("analysis_max_provider_calls", 0),
+        ("analysis_max_output_tokens", 0),
+        ("analysis_chars_per_token", 0),
     ],
 )
 def test_invalid_configuration_is_rejected(clean_env, field, value):
     with pytest.raises(ValidationError) as caught:
         Settings(_env_file=None, **{field: value})
 
-    assert any(error["loc"] == (field,) for error in caught.value.errors())
+    assert any(
+        field in error["loc"] or error["loc"] == (field,)
+        for error in caught.value.errors()
+    )
 
 
 def test_pipeline_postgres_variables_do_not_set_database_url(clean_env, monkeypatch):
@@ -182,3 +251,4 @@ def test_fastapi_app_uses_configured_name():
     from main import app
 
     assert app.title == "CivicLens API"
+

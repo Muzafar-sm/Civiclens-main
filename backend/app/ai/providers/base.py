@@ -1,0 +1,64 @@
+"""Provider-independent analysis interface and application-level exceptions."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
+from app.ai.schemas.analysis import AnalysisResult
+
+
+class ProviderError(Exception):
+    """Base error for analysis provider failures."""
+
+
+class ProviderConfigurationError(ProviderError):
+    """Raised when required provider configuration is missing or invalid."""
+
+
+class ProviderAuthenticationError(ProviderError):
+    """Raised when the provider rejects credentials."""
+
+
+class ProviderTimeoutError(ProviderError):
+    """Raised when the provider request times out."""
+
+
+class ProviderRequestError(ProviderError):
+    """Raised for non-auth, non-timeout API or transport failures."""
+
+
+class ProviderInvalidResponseError(ProviderError):
+    """Raised when the provider returns data that fails schema validation."""
+
+
+class ProviderIncompleteResponseError(ProviderError):
+    """Raised when the provider refuses or returns an incomplete response."""
+
+
+@dataclass(frozen=True)
+class AnalysisRequest:
+    """Prepared text ready for provider analysis.
+
+    Chunking and prompt construction belong to a later orchestration layer.
+    """
+
+    text: str
+
+
+class AnalysisProvider(ABC):
+    """Contract for document analysis backends."""
+
+    @property
+    @abstractmethod
+    def provider_name(self) -> str:
+        """Stable provider identifier, for example ``openai``."""
+
+    @property
+    @abstractmethod
+    def model_name(self) -> str:
+        """Model identifier configured for this provider instance."""
+
+    @abstractmethod
+    def analyze(self, request: AnalysisRequest) -> AnalysisResult:
+        """Run analysis and return a validated structured result."""

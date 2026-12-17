@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import Navbar from '../../../../components/Navbar';
 import Footer from '../../../../components/Footer';
+import DocumentAnalysisPanel from '@/components/DocumentAnalysisPanel';
 import {
   deleteDocument,
   formatByteSize,
@@ -103,7 +104,7 @@ export default function DocumentDetailPage() {
       <Navbar />
       <div className="min-h-screen bg-gray-50 py-12">
         <div className="container mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="max-w-3xl mx-auto">
+          <div className="max-w-4xl mx-auto">
             <div className="mb-6">
               <Link
                 href="/documents"
@@ -233,6 +234,15 @@ export default function DocumentDetailPage() {
                     </p>
                   )}
                 </div>
+
+                <DocumentAnalysisPanel
+                  documentId={document.id}
+                  filename={document.filename}
+                  documentStatus={document.status}
+                  hasExtractedText={Boolean(
+                    document.raw_text && document.raw_text.trim()
+                  )}
+                />
               </div>
             )}
           </div>
