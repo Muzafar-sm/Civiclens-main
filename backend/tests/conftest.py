@@ -54,6 +54,7 @@ from main import app as fastapi_app  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
 import app.models  # noqa: E402,F401
+from tests.auth_helpers import TEST_ORIGIN, login_test_client  # noqa: E402,F401
 
 
 ANALYSIS_FIXTURE = {
@@ -161,8 +162,15 @@ def savepoint_session_factory(savepoint_engine):
     return sessionmaker(bind=savepoint_engine, autocommit=False, autoflush=False)
 
 
+TEST_USER_EMAIL = "owner@example.test"
+TEST_USER_PASSWORD = "owner test password"
+
+
 @pytest.fixture
-def client(monkeypatch, storage_dir, db_session):
+def client_factory(monkeypatch, storage_dir, db_session):
+    """Build independent TestClients (own cookie jars) on the shared test DB."""
+    from contextlib import ExitStack
+
     from app.ai.models import ai_models
 
     monkeypatch.setattr(ai_models, "initialize_models", lambda: None)
@@ -177,9 +185,44 @@ def client(monkeypatch, storage_dir, db_session):
             session.close()
 
     fastapi_app.dependency_overrides[get_db] = override_get_db
-    with TestClient(fastapi_app) as test_client:
-        yield test_client
-    fastapi_app.dependency_overrides.clear()
+    stack = ExitStack()
+
+    def make() -> TestClient:
+        return stack.enter_context(TestClient(fastapi_app))
+
+    try:
+        yield make
+    finally:
+        stack.close()
+        fastapi_app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def anon_client(client_factory):
+    """Unauthenticated client: no cookie, no Origin, no CSRF header."""
+    return client_factory()
+
+
+@pytest.fixture
+def test_user(db_session):
+    from app.auth.users import create_user
+
+    user = create_user(
+        db_session, email=TEST_USER_EMAIL, password=TEST_USER_PASSWORD, actor="test"
+    )
+    db_session.commit()
+    return user
+
+
+@pytest.fixture
+def client(client_factory, test_user):
+    """Authenticated client for the default test user (Phase 1D.6).
+
+    Sends the session cookie, an allow-listed Origin and the CSRF token on
+    every request, so pre-existing API tests exercise the protected routes
+    exactly as the frontend will.
+    """
+    return login_test_client(client_factory(), TEST_USER_EMAIL, TEST_USER_PASSWORD)
 
 
 @pytest.fixture

@@ -1,5 +1,4 @@
 import logging
-from typing import Dict
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -47,10 +46,6 @@ async def not_found_exception_handler(request, exc):
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(document.router, prefix="/api/documents", tags=["documents"])
 app.include_router(analysis.router, prefix="/api/documents", tags=["analysis"])
-
-@app.get("/")
-async def root() -> Dict[str, str]:
-    return {"message": "Welcome to CivicLens API"}
 
 @app.get("/health")
 async def health_check() -> JSONResponse:

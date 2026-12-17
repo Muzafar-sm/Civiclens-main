@@ -10,6 +10,7 @@ from app.auth.users import create_user
 from app.core.config import Settings
 from app.models import Document, User
 
+TEST_ORIGIN = "http://localhost:3000"
 PASSWORD_A = "correct horse battery A"
 PASSWORD_B = "correct horse battery B"
 
@@ -57,3 +58,17 @@ def make_document(
     db.commit()
     return doc
 
+
+def login_test_client(test_client, email: str, password: str):
+    """Log in through the real endpoint and attach Origin + CSRF headers."""
+    response = test_client.post(
+        "/api/auth/login",
+        json={"email": email, "password": password},
+        headers={"Origin": TEST_ORIGIN},
+    )
+    assert response.status_code == 200, response.text
+    test_client.headers.update(
+        {"Origin": TEST_ORIGIN, "X-CSRF-Token": response.json()["csrf_token"]}
+    )
+    test_client.user_id = response.json()["user"]["id"]
+    return test_client

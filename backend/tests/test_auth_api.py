@@ -18,6 +18,12 @@ COOKIE = "civiclens_session"
 
 
 @pytest.fixture
+def client(anon_client):
+    """These tests drive login themselves, so start unauthenticated."""
+    return anon_client
+
+
+@pytest.fixture
 def alice(db_session):
     return make_user(db_session, "alice@example.test")
 

@@ -2,6 +2,10 @@
 
 Creates Insight rows, commits before provider calls, and records failures.
 Does not implement chunking, prompts, or provider SDK details.
+
+Ownership (Phase 1D.6): every entry point takes ``owner_id`` and resolves the
+document through ``app.services.access``. Insights inherit ownership from
+their document; an Insight is reachable only through its owned document.
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ from app.ai.services.exceptions import (
 )
 from app.ai.services.prompts import PROMPT_VERSION
 from app.models import Document, Insight
+from app.services.access import get_owned_document
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +55,7 @@ _ENGINE_STATUSES = (
 
 
 class DocumentNotFoundError(Exception):
-    """Document id does not exist."""
+    """Document does not exist, is not owned by the caller, or is ownerless."""
 
     def __init__(self, document_id: int) -> None:
         self.document_id = document_id
@@ -178,8 +183,10 @@ def _engine_insights_query(session: Session, document_id: int):
     )
 
 
-def list_analysis_history(session: Session, document_id: int) -> list[Insight]:
-    document = session.get(Document, document_id)
+def list_analysis_history(
+    session: Session, document_id: int, *, owner_id: int
+) -> list[Insight]:
+    document = get_owned_document(session, document_id, owner_id)
     if document is None:
         raise DocumentNotFoundError(document_id)
     return (
@@ -190,9 +197,9 @@ def list_analysis_history(session: Session, document_id: int) -> list[Insight]:
 
 
 def get_latest_completed_analysis(
-    session: Session, document_id: int
+    session: Session, document_id: int, *, owner_id: int
 ) -> Insight | None:
-    document = session.get(Document, document_id)
+    document = get_owned_document(session, document_id, owner_id)
     if document is None:
         raise DocumentNotFoundError(document_id)
     return (
@@ -204,9 +211,9 @@ def get_latest_completed_analysis(
 
 
 def get_analysis_insight(
-    session: Session, document_id: int, insight_id: int
+    session: Session, document_id: int, insight_id: int, *, owner_id: int
 ) -> Insight:
-    document = session.get(Document, document_id)
+    document = get_owned_document(session, document_id, owner_id)
     if document is None:
         raise DocumentNotFoundError(document_id)
     insight = session.get(Insight, insight_id)
@@ -223,14 +230,17 @@ def run_document_analysis(
     session: Session,
     document_id: int,
     analysis_service: DocumentAnalysisService,
+    *,
+    owner_id: int,
 ) -> Insight:
     """Create a processing Insight, analyse, then complete or fail the row.
 
     The processing row is committed before any provider call so failures leave
     an auditable failed Insight instead of rolling back the attempt.
     """
+    # Ownership is checked before any Insight row or provider call exists.
     document = _require_analysable_document(
-        session.get(Document, document_id), document_id
+        get_owned_document(session, document_id, owner_id), document_id
     )
 
     active = _active_processing(session, document_id)
