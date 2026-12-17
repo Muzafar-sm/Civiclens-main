@@ -17,6 +17,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.types import UTCDateTime
 
 # JSONB on PostgreSQL; plain JSON on SQLite test databases.
 _InsightJSON = JSON().with_variant(JSONB(astext_type=Text()), "postgresql")
@@ -105,5 +106,8 @@ class Insight(Base):
     completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=False), nullable=True
     )
+    # Phase 1D.6 processing lease (database clock, UTC). NULL on legacy rows
+    # and on rows created before the lease migration.
+    lease_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
     document: Mapped[Document] = relationship(back_populates="insights")

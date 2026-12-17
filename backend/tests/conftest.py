@@ -76,6 +76,53 @@ def _isolate_model_imports():
     yield
 
 
+class _TestDbClock:
+    """The 'database clock' for SQLite tests: real UTC time plus an offset."""
+
+    def __init__(self):
+        from datetime import timedelta
+
+        self.offset = timedelta(0)
+
+    def now(self):
+        from app.models.types import utcnow
+
+        return utcnow() + self.offset
+
+    def advance(self, seconds: float) -> None:
+        from datetime import timedelta
+
+        self.offset += timedelta(seconds=seconds)
+
+
+TEST_DB_CLOCK = _TestDbClock()
+
+
+def _install_sqlite_clock(dbapi_connection, _record):
+    import sqlite3
+
+    from app.models.types import register_sqlite_clock
+
+    if isinstance(dbapi_connection, sqlite3.Connection):
+        register_sqlite_clock(dbapi_connection, TEST_DB_CLOCK.now)
+
+
+from sqlalchemy import event as _sa_event  # noqa: E402
+from sqlalchemy.engine import Engine as _SAEngine  # noqa: E402
+
+_sa_event.listen(_SAEngine, "connect", _install_sqlite_clock)
+
+
+@pytest.fixture
+def db_clock():
+    """Move the SQLite database clock (lease expiry) without sleeping."""
+    from datetime import timedelta
+
+    TEST_DB_CLOCK.offset = timedelta(0)
+    yield TEST_DB_CLOCK
+    TEST_DB_CLOCK.offset = timedelta(0)
+
+
 @pytest.fixture(autouse=True)
 def _fast_password_hashing(monkeypatch):
     """Argon2id with minimal cost so auth tests stay fast.

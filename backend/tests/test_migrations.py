@@ -40,8 +40,11 @@ def test_revision_chain_ends_at_users_sessions_ownership():
     analysis = script.get_revision("add_insight_analysis_fields")
     processing = script.get_revision("add_insights_processing_unique")
     ownership = script.get_revision("add_users_sessions_ownership")
+    lease = script.get_revision("add_insight_processing_lease")
 
-    assert script.get_current_head() == "add_users_sessions_ownership"
+    assert script.get_current_head() == "add_insight_processing_lease"
+    assert lease is not None
+    assert lease.down_revision == "add_users_sessions_ownership"
     assert ownership is not None
     assert ownership.down_revision == "add_insights_processing_unique"
     assert baseline is not None
@@ -262,3 +265,27 @@ def test_baseline_revision_file_is_unchanged_by_phase_1d6():
     assert "users" not in baseline
     assert "owner_id" not in baseline
 
+
+def test_offline_lease_migration_is_additive_only():
+    up = _normalized(
+        _capture_sql(
+            lambda: command.upgrade(
+                _config(), "add_users_sessions_ownership:add_insight_processing_lease", sql=True
+            )
+        )
+    )
+    assert "ALTER TABLE insights ADD COLUMN lease_expires_at TIMESTAMP WITH TIME ZONE" in up
+    assert "NOT NULL" not in up
+    for forbidden in ("UPDATE insights", "DELETE FROM", "DROP "):
+        assert forbidden not in up
+
+    down = _normalized(
+        _capture_sql(
+            lambda: command.downgrade(
+                _config(), "add_insight_processing_lease:add_users_sessions_ownership", sql=True
+            )
+        )
+    )
+    assert "ALTER TABLE insights DROP COLUMN lease_expires_at" in down
+    assert "DROP TABLE" not in down
+    assert "UPDATE insights" not in down

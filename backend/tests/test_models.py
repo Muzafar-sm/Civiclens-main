@@ -132,7 +132,10 @@ def test_insights_table_matches_schema():
         "input_hash",
         "error_message",
         "completed_at",
+        "lease_expires_at",
     ]
+    assert table.c.lease_expires_at.nullable is True
+    assert table.c.lease_expires_at.type.impl.timezone is True
     assert len(foreign_keys) == 1
     assert foreign_keys[0].column.table.name == "documents"
     assert foreign_keys[0].column.name == "id"

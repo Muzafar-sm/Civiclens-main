@@ -669,8 +669,9 @@ def test_final_persist_failure_marks_insight_failed(
 
     def selective_commit(self):
         state["n"] += 1
-        # 1 = processing insert, 2 = completed persist
-        if state["n"] == 2:
+        # 1 = processing insert, 2 = lease renewal before the provider call
+        # (Phase 1D.6), 3 = completed persist
+        if state["n"] == 3:
             raise RuntimeError("disk full")
         return real_commit(self)
 

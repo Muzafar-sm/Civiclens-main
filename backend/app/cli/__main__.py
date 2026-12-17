@@ -39,6 +39,7 @@ from app.auth.users import (
 )
 from app.models import User
 from app.models.types import utcnow
+from app.services.document_analysis import list_stale_insights, recover_expired_insight
 from app.services.ownership import (
     ALREADY_OWNED,
     ASSIGNED,
@@ -311,6 +312,59 @@ def cmd_documents_assign(ctx: CliContext, args: argparse.Namespace) -> int:
     return EXIT_OK if report.all_assigned else EXIT_ERROR
 
 
+# --- analyses (stale processing recovery) ---------------------------------
+
+
+def _print_stale(ctx: CliContext, rows) -> None:
+    ctx.out("insight_id\tdocument_id\tgenerated_at\tlease_expires_at")
+    for row in rows:
+        lease = row.lease_expires_at.isoformat() if row.lease_expires_at else "(none: pre-lease row)"
+        ctx.out(f"{row.id}\t{row.document_id}\t{row.generated_at.isoformat()}\t{lease}")
+
+
+def cmd_analyses_list_stale(ctx: CliContext, args: argparse.Namespace) -> int:
+    with ctx.session_factory() as db:
+        rows = list_stale_insights(db, include_unleased=args.include_unleased)
+        _print_stale(ctx, rows)
+        ctx.out(f"{len(rows)} stale processing analysis/analyses (database clock).")
+    return EXIT_OK
+
+
+def cmd_analyses_recover_stale(ctx: CliContext, args: argparse.Namespace) -> int:
+    with ctx.session_factory() as db:
+        rows = list_stale_insights(db, include_unleased=args.include_unleased)
+        ids = [row.id for row in rows]
+        _print_stale(ctx, rows)
+        db.rollback()
+    if not ids:
+        ctx.out("Nothing to recover.")
+        return EXIT_OK
+    if args.dry_run:
+        ctx.out(f"DRY RUN: would mark {len(ids)} analysis/analyses failed (abandoned).")
+        return EXIT_OK
+    summary = f"Mark {len(ids)} stale analysis/analyses failed (abandoned). No provider calls are made."
+    if args.include_unleased:
+        summary += (
+            " Includes pre-lease rows: only do this after every pre-Stage-4 backend "
+            "instance has stopped."
+        )
+    if not _confirm(ctx, args, summary):
+        return EXIT_ABORTED
+    recovered = 0
+    with ctx.session_factory() as db:
+        for insight_id in ids:
+            # Re-checked atomically: a row renewed or finished since listing is skipped.
+            if recover_expired_insight(
+                db, insight_id, actor=ctx.actor, include_unleased=args.include_unleased
+            ):
+                recovered += 1
+                ctx.out(f"insight {insight_id}: recovered")
+            else:
+                ctx.out(f"insight {insight_id}: skipped (no longer stale)")
+    ctx.out(f"Recovered {recovered} of {len(ids)}.")
+    return EXIT_OK
+
+
 # --- parser ----------------------------------------------------------------
 
 
@@ -372,6 +426,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true")
     add_yes(p)
     p.set_defaults(func=cmd_documents_assign)
+
+    analyses = groups.add_parser("analyses", help="Stale processing analyses")
+    analyses_cmds = analyses.add_subparsers(dest="command", required=True)
+    for name, func, help_text in (
+        ("list-stale", cmd_analyses_list_stale, "List processing analyses with expired leases"),
+        ("recover-stale", cmd_analyses_recover_stale, "Mark expired-lease analyses failed"),
+    ):
+        p = analyses_cmds.add_parser(name, help=help_text)
+        p.add_argument(
+            "--include-unleased",
+            action="store_true",
+            help="Also include rows created before the lease migration",
+        )
+        if name == "recover-stale":
+            p.add_argument("--dry-run", action="store_true")
+            add_yes(p)
+        p.set_defaults(func=func)
     return parser
 
 

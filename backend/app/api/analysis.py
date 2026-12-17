@@ -99,14 +99,14 @@ def analyze_document_endpoint(
             },
         ) from exc
     except AnalysisExecutionError as exc:
-        raise HTTPException(
-            status_code=exc.status_code,
-            detail={
-                "message": str(exc),
-                "insight_id": exc.insight.id,
-                "analysis_status": exc.insight.analysis_status,
-            },
-        ) from exc
+        detail = {
+            "message": str(exc),
+            "insight_id": exc.insight.id,
+            "analysis_status": exc.insight.analysis_status,
+        }
+        if exc.code:
+            detail["code"] = exc.code
+        raise HTTPException(status_code=exc.status_code, detail=detail) from exc
     return _detail_response(insight)
 
 

@@ -26,6 +26,11 @@ _DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 # Configurable default; override with OPENAI_MODEL. Not assumed permanently valid.
 _DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 _DEFAULT_OPENAI_TIMEOUT = 60.0
+# Hard wall-clock limit for one provider call (no SDK retries). See Stage 4.
+_DEFAULT_OPENAI_CALL_DEADLINE = 120.0
+# Processing lease: must outlive one provider call by at least this margin.
+LEASE_SAFETY_MARGIN_SECONDS = 60
+_DEFAULT_ANALYSIS_LEASE_SECONDS = 300
 # Conservative analysis-engine defaults (Phase 1D.2). Character-based chunking.
 _DEFAULT_ANALYSIS_CHUNK_SIZE = 4000
 _DEFAULT_ANALYSIS_CHUNK_OVERLAP = 400
@@ -94,6 +99,10 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     openai_model: str = _DEFAULT_OPENAI_MODEL
     openai_timeout: float = _DEFAULT_OPENAI_TIMEOUT
+    # Total wall-clock deadline per provider call, enforced by closing the client.
+    openai_call_deadline_seconds: float = _DEFAULT_OPENAI_CALL_DEADLINE
+    # Processing lease renewed before each provider call (database clock).
+    analysis_lease_seconds: int = _DEFAULT_ANALYSIS_LEASE_SECONDS
     # Document analysis engine (Phase 1D.2). Used by app.ai.services.
     analysis_chunk_size: int = _DEFAULT_ANALYSIS_CHUNK_SIZE
     analysis_chunk_overlap: int = _DEFAULT_ANALYSIS_CHUNK_OVERLAP
@@ -203,6 +212,13 @@ class Settings(BaseSettings):
             raise ValueError("OPENAI_TIMEOUT must be greater than 0")
         return value
 
+    @field_validator("openai_call_deadline_seconds", "analysis_lease_seconds")
+    @classmethod
+    def deadline_and_lease_positive(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("OPENAI_CALL_DEADLINE_SECONDS and ANALYSIS_LEASE_SECONDS must be > 0")
+        return value
+
     @field_validator("analysis_chunk_size")
     @classmethod
     def analysis_chunk_size_positive(cls, value: int) -> int:
@@ -270,6 +286,25 @@ class Settings(BaseSettings):
         if self.analysis_chunk_overlap >= self.analysis_chunk_size:
             raise ValueError(
                 "ANALYSIS_CHUNK_OVERLAP must be smaller than ANALYSIS_CHUNK_SIZE"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def lease_outlives_provider_call(self) -> "Settings":
+        # Connect/DNS stalls are bounded by the per-operation timeout, not by
+        # closing the client, so it must stay strictly inside the deadline.
+        if self.openai_timeout >= self.openai_call_deadline_seconds:
+            raise ValueError(
+                "OPENAI_TIMEOUT must be less than OPENAI_CALL_DEADLINE_SECONDS "
+                f"(got {self.openai_timeout:g} >= {self.openai_call_deadline_seconds:g})"
+            )
+        # A lease must never expire while a legitimate provider call is running.
+        required = self.openai_call_deadline_seconds + LEASE_SAFETY_MARGIN_SECONDS
+        if self.analysis_lease_seconds < required:
+            raise ValueError(
+                "ANALYSIS_LEASE_SECONDS must be at least OPENAI_CALL_DEADLINE_SECONDS + "
+                f"{LEASE_SAFETY_MARGIN_SECONDS} (got {self.analysis_lease_seconds}, "
+                f"need >= {required:g})"
             )
         return self
 
