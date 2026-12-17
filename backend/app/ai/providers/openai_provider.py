@@ -88,6 +88,7 @@ class OpenAIAnalysisProvider(AnalysisProvider):
                     {"role": "user", "content": text},
                 ],
                 response_format=AnalysisResult,
+                max_tokens=self._settings.analysis_max_output_tokens,
             )
         except Exception as exc:
             self._translate_exception(exc)

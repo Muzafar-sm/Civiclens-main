@@ -12,7 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -25,6 +25,13 @@ _DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 # Configurable default; override with OPENAI_MODEL. Not assumed permanently valid.
 _DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 _DEFAULT_OPENAI_TIMEOUT = 60.0
+# Conservative analysis-engine defaults (Phase 1D.2). Character-based chunking.
+_DEFAULT_ANALYSIS_CHUNK_SIZE = 4000
+_DEFAULT_ANALYSIS_CHUNK_OVERLAP = 400
+_DEFAULT_ANALYSIS_MAX_CHUNKS = 40
+_DEFAULT_ANALYSIS_MAX_PROVIDER_CALLS = 45
+_DEFAULT_ANALYSIS_MAX_OUTPUT_TOKENS = 4096
+_DEFAULT_ANALYSIS_CHARS_PER_TOKEN = 4.0
 
 
 class Settings(BaseSettings):
@@ -53,6 +60,13 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     openai_model: str = _DEFAULT_OPENAI_MODEL
     openai_timeout: float = _DEFAULT_OPENAI_TIMEOUT
+    # Document analysis engine (Phase 1D.2). Used by app.ai.services.
+    analysis_chunk_size: int = _DEFAULT_ANALYSIS_CHUNK_SIZE
+    analysis_chunk_overlap: int = _DEFAULT_ANALYSIS_CHUNK_OVERLAP
+    analysis_max_chunks: int = _DEFAULT_ANALYSIS_MAX_CHUNKS
+    analysis_max_provider_calls: int = _DEFAULT_ANALYSIS_MAX_PROVIDER_CALLS
+    analysis_max_output_tokens: int = _DEFAULT_ANALYSIS_MAX_OUTPUT_TOKENS
+    analysis_chars_per_token: float = _DEFAULT_ANALYSIS_CHARS_PER_TOKEN
 
     @field_validator("app_name", "api_host")
     @classmethod
@@ -137,6 +151,46 @@ class Settings(BaseSettings):
         if value <= 0:
             raise ValueError("OPENAI_TIMEOUT must be greater than 0")
         return value
+
+    @field_validator("analysis_chunk_size")
+    @classmethod
+    def analysis_chunk_size_positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("ANALYSIS_CHUNK_SIZE must be greater than 0")
+        return value
+
+    @field_validator("analysis_chunk_overlap")
+    @classmethod
+    def analysis_chunk_overlap_non_negative(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("ANALYSIS_CHUNK_OVERLAP must be greater than or equal to 0")
+        return value
+
+    @field_validator(
+        "analysis_max_chunks",
+        "analysis_max_provider_calls",
+        "analysis_max_output_tokens",
+    )
+    @classmethod
+    def analysis_positive_limits(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("analysis limits must be greater than 0")
+        return value
+
+    @field_validator("analysis_chars_per_token")
+    @classmethod
+    def analysis_chars_per_token_positive(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("ANALYSIS_CHARS_PER_TOKEN must be greater than 0")
+        return value
+
+    @model_validator(mode="after")
+    def analysis_overlap_less_than_chunk_size(self) -> "Settings":
+        if self.analysis_chunk_overlap >= self.analysis_chunk_size:
+            raise ValueError(
+                "ANALYSIS_CHUNK_OVERLAP must be smaller than ANALYSIS_CHUNK_SIZE"
+            )
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

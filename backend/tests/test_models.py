@@ -142,7 +142,14 @@ def test_insights_table_matches_schema():
     assert {index.name for index in table.indexes} == {
         "idx_insights_document_id",
         "idx_insights_document_id_generated_at",
+        "uq_insights_one_processing_per_document",
     }
+    processing_index = next(
+        index
+        for index in table.indexes
+        if index.name == "uq_insights_one_processing_per_document"
+    )
+    assert processing_index.unique is True
 
 
 def test_models_share_backend_metadata():

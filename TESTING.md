@@ -144,6 +144,37 @@ python -m pytest tests/test_openai_provider.py tests/test_analysis_schemas.py te
 
 When analysis is later invoked against OpenAI, extracted document text is sent to a hosted provider. Retention and data handling follow OpenAI's applicable terms and your account settings—do not assume zero retention.
 
+### Phase 1D.2 document analysis engine (no real provider calls)
+
+The analysis service prepares text, chunks, calls an injected `AnalysisProvider`, verifies evidence quotations against prepared text, and consolidates results. It does not persist insights or expose HTTP endpoints.
+
+Optional settings: `ANALYSIS_CHUNK_SIZE` (4000), `ANALYSIS_CHUNK_OVERLAP` (400), `ANALYSIS_MAX_CHUNKS` (40), `ANALYSIS_MAX_PROVIDER_CALLS` (45), `ANALYSIS_MAX_OUTPUT_TOKENS` (4096), `ANALYSIS_CHARS_PER_TOKEN` (4.0).
+
+```powershell
+cd backend
+python -m pytest tests/test_text_preparation.py tests/test_chunking.py tests/test_evidence.py tests/test_analysis_service.py -q
+```
+
+### Phase 1D.3 analysis API and persistence
+
+`POST /api/documents/{id}/analyze` creates an Insight (`processing` → `completed`/`failed`), committing the processing row before any provider call. History endpoints exclude legacy pipeline Insights (`analysis_status` null). Concurrent in-flight analyses are blocked by application check plus partial unique index `uq_insights_one_processing_per_document`.
+
+```powershell
+cd backend
+python -m pytest tests/test_analysis_api.py -q
+python -m alembic heads
+python -m alembic upgrade head --sql
+```
+
+### Phase 1D.5 isolated PostgreSQL verification
+
+Requires Docker Desktop. Starts disposable container `civiclens_1d5_pg_verify` on host port **55435**, upgrades Alembic to head, checks JSONB/indexes/legacy inserts, then removes that container and volume only:
+
+```powershell
+cd backend
+python scripts/stage_1d5_pg_verify.py
+```
+
 ### Generating a new migration (connects; review the file)
 
 `--autogenerate` connects so it can compare the database with the models. Run it only against a confirmed CivicLens database, then read the generated file before anyone applies it.

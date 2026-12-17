@@ -32,19 +32,22 @@ def _normalized(sql: str) -> str:
     return " ".join(sql.split())
 
 
-def test_revision_chain_ends_at_insight_analysis_fields():
+def test_revision_chain_ends_at_insights_processing_unique():
     script = ScriptDirectory.from_config(_config())
     baseline = script.get_revision("initial_schema")
     ingestion = script.get_revision("add_document_ingestion_fields")
     analysis = script.get_revision("add_insight_analysis_fields")
+    processing = script.get_revision("add_insights_processing_unique")
 
-    assert script.get_current_head() == "add_insight_analysis_fields"
+    assert script.get_current_head() == "add_insights_processing_unique"
     assert baseline is not None
     assert baseline.down_revision is None
     assert ingestion is not None
     assert ingestion.down_revision == "initial_schema"
     assert analysis is not None
     assert analysis.down_revision == "add_document_ingestion_fields"
+    assert processing is not None
+    assert processing.down_revision == "add_insight_analysis_fields"
 
 
 def test_configuration_has_no_database_url():
@@ -59,6 +62,9 @@ def test_configuration_has_no_database_url():
     analysis = (
         _BACKEND_ROOT / "alembic" / "versions" / "add_insight_analysis_fields.py"
     ).read_text(encoding="utf-8")
+    processing = (
+        _BACKEND_ROOT / "alembic" / "versions" / "add_insights_processing_unique.py"
+    ).read_text(encoding="utf-8")
 
     url_line = next(line for line in ini.splitlines() if line.startswith("sqlalchemy.url"))
     assert url_line.strip() == "sqlalchemy.url ="
@@ -66,7 +72,7 @@ def test_configuration_has_no_database_url():
     assert "target_metadata = Base.metadata" in env_source
     assert "import app.models" in env_source
     assert "get_settings().database_url" in env_source
-    for source in (ini, env_source, baseline, ingestion, analysis):
+    for source in (ini, env_source, baseline, ingestion, analysis, processing):
         assert "secret" not in source
         assert "postgresql://" not in source
         assert "sk-" not in source
@@ -82,6 +88,7 @@ def test_offline_upgrade_sql_includes_baseline_ingestion_and_insight_analysis():
     assert "Running upgrade  -> initial_schema" in sql or "-> initial_schema" in sql
     assert "add_document_ingestion_fields" in sql
     assert "add_insight_analysis_fields" in sql
+    assert "add_insights_processing_unique" in sql
     for column in (
         "status",
         "storage_key",
@@ -105,6 +112,7 @@ def test_offline_upgrade_sql_includes_baseline_ingestion_and_insight_analysis():
     assert "idx_documents_content_hash" in normalized
     assert "ix_documents_storage_key" in normalized
     assert "idx_insights_document_id_generated_at" in normalized
+    assert "uq_insights_one_processing_per_document" in normalized
     assert "UNIQUE" in normalized
     assert "ON DELETE" not in normalized
     for name in _FORBIDDEN_OBJECTS:
@@ -114,6 +122,18 @@ def test_offline_upgrade_sql_includes_baseline_ingestion_and_insight_analysis():
 
 
 def test_offline_downgrade_sql_reverses_insight_analysis_then_ingestion_then_baseline():
+    processing_downgrade = _normalized(
+        _capture_sql(
+            lambda: command.downgrade(
+                _config(),
+                "add_insights_processing_unique:add_insight_analysis_fields",
+                sql=True,
+            )
+        )
+    )
+    assert "DROP INDEX uq_insights_one_processing_per_document" in processing_downgrade
+    assert "DROP TABLE insights" not in processing_downgrade
+
     analysis_downgrade = _normalized(
         _capture_sql(
             lambda: command.downgrade(
@@ -169,3 +189,4 @@ def test_offline_generation_requires_database_url(monkeypatch):
     finally:
         database._engine = None
         get_settings.cache_clear()
+

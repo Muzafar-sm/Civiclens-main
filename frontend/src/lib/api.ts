@@ -1,3 +1,7 @@
+import type {
+  InsightDetail,
+  InsightHistoryResponse,
+} from "@/types/analysis";
 import {
   ApiError,
   DocumentMetadata,
@@ -139,6 +143,56 @@ export async function deleteDocument(id: number): Promise<void> {
     `/api/documents/${id}`,
     { method: "DELETE" },
     "Failed to delete document"
+  );
+}
+
+/** Explicit synchronous AI analysis. Creates a new Insight each call. */
+export async function analyzeDocument(id: number): Promise<InsightDetail> {
+  return requestJson<InsightDetail>(
+    `/api/documents/${id}/analyze`,
+    { method: "POST" },
+    "Failed to analyse document"
+  );
+}
+
+export async function listDocumentInsights(
+  id: number
+): Promise<InsightHistoryResponse> {
+  return requestJson<InsightHistoryResponse>(
+    `/api/documents/${id}/insights`,
+    { method: "GET" },
+    "Failed to load analysis history"
+  );
+}
+
+/**
+ * Latest successful analysis by backend completed_at ordering.
+ * Returns null when the backend responds 404 (no successful analysis).
+ */
+export async function getLatestDocumentInsight(
+  id: number
+): Promise<InsightDetail | null> {
+  const response = await fetch(
+    `${getApiBaseUrl()}/api/documents/${id}/insights/latest`,
+    { method: "GET" }
+  );
+  if (response.status === 404) {
+    return null;
+  }
+  if (!response.ok) {
+    await raiseForStatus(response, "Failed to load latest analysis");
+  }
+  return (await response.json()) as InsightDetail;
+}
+
+export async function getDocumentInsight(
+  documentId: number,
+  insightId: number
+): Promise<InsightDetail> {
+  return requestJson<InsightDetail>(
+    `/api/documents/${documentId}/insights/${insightId}`,
+    { method: "GET" },
+    "Failed to load analysis"
   );
 }
 

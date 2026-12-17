@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -17,6 +17,16 @@ from app.database import Base
 
 # JSONB on PostgreSQL; plain JSON on SQLite test databases.
 _InsightJSON = JSON().with_variant(JSONB(astext_type=Text()), "postgresql")
+
+# At most one in-flight analysis per document. Legacy/pipeline rows have
+# analysis_status NULL and are unaffected. SQLite tests use sqlite_where.
+_PROCESSING_UNIQUE = Index(
+    "uq_insights_one_processing_per_document",
+    "document_id",
+    unique=True,
+    postgresql_where=text("analysis_status = 'processing'"),
+    sqlite_where=text("analysis_status = 'processing'"),
+)
 
 
 class Document(Base):
@@ -51,6 +61,7 @@ class Insight(Base):
     __table_args__ = (
         Index("idx_insights_document_id", "document_id"),
         Index("idx_insights_document_id_generated_at", "document_id", "generated_at"),
+        _PROCESSING_UNIQUE,
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
