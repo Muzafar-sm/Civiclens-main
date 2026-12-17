@@ -5,4 +5,5 @@ pytest==7.4.3
 httpx==0.27.0
 alembic==1.13.1
 pdfminer.six==20221105
-
+# Password hashing is exercised by the auth tests (Phase 1D.6).
+argon2-cffi==23.1.0

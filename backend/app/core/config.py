@@ -32,6 +32,17 @@ _DEFAULT_ANALYSIS_MAX_CHUNKS = 40
 _DEFAULT_ANALYSIS_MAX_PROVIDER_CALLS = 45
 _DEFAULT_ANALYSIS_MAX_OUTPUT_TOKENS = 4096
 _DEFAULT_ANALYSIS_CHARS_PER_TOKEN = 4.0
+# Server-side sessions (Phase 1D.6). Cookie value is an opaque random token.
+_DEFAULT_SESSION_COOKIE_NAME = "civiclens_session"
+_HOST_COOKIE_PREFIX = "__Host-"
+_DEFAULT_SESSION_IDLE_MINUTES = 120
+_DEFAULT_SESSION_ABSOLUTE_HOURS = 12
+# Login brute-force throttling.
+_DEFAULT_LOGIN_MAX_FAILURES = 5
+_DEFAULT_LOGIN_IP_MAX_FAILURES = 30
+_DEFAULT_LOGIN_WINDOW_MINUTES = 15
+_DEFAULT_LOGIN_LOCKOUT_MINUTES = 15
+_DEFAULT_LOGIN_MAX_LOCKOUT_MINUTES = 60
 
 
 class Settings(BaseSettings):
@@ -67,6 +78,20 @@ class Settings(BaseSettings):
     analysis_max_provider_calls: int = _DEFAULT_ANALYSIS_MAX_PROVIDER_CALLS
     analysis_max_output_tokens: int = _DEFAULT_ANALYSIS_MAX_OUTPUT_TOKENS
     analysis_chars_per_token: float = _DEFAULT_ANALYSIS_CHARS_PER_TOKEN
+    # Sessions. Production requires SESSION_COOKIE_SECURE=true (validated below).
+    session_cookie_name: str = _DEFAULT_SESSION_COOKIE_NAME
+    session_cookie_secure: bool = False
+    session_cookie_samesite: Literal["strict", "lax"] = "strict"
+    session_idle_minutes: int = _DEFAULT_SESSION_IDLE_MINUTES
+    session_absolute_hours: int = _DEFAULT_SESSION_ABSOLUTE_HOURS
+    # Login throttling. Counters live in the login_throttle table.
+    login_max_failures: int = _DEFAULT_LOGIN_MAX_FAILURES
+    login_ip_max_failures: int = _DEFAULT_LOGIN_IP_MAX_FAILURES
+    login_window_minutes: int = _DEFAULT_LOGIN_WINDOW_MINUTES
+    login_lockout_minutes: int = _DEFAULT_LOGIN_LOCKOUT_MINUTES
+    login_max_lockout_minutes: int = _DEFAULT_LOGIN_MAX_LOCKOUT_MINUTES
+    # Only trust X-Forwarded-For behind a known reverse proxy.
+    trust_proxy_headers: bool = False
 
     @field_validator("app_name", "api_host")
     @classmethod
@@ -184,11 +209,64 @@ class Settings(BaseSettings):
             raise ValueError("ANALYSIS_CHARS_PER_TOKEN must be greater than 0")
         return value
 
+    @field_validator("session_cookie_name")
+    @classmethod
+    def session_cookie_name_valid(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("SESSION_COOKIE_NAME must not be empty")
+        allowed = set(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+        )
+        if not set(text) <= allowed:
+            raise ValueError(
+                "SESSION_COOKIE_NAME may contain only letters, digits, '_' and '-'"
+            )
+        return text
+
+    @field_validator(
+        "session_idle_minutes",
+        "session_absolute_hours",
+        "login_max_failures",
+        "login_ip_max_failures",
+        "login_window_minutes",
+        "login_lockout_minutes",
+        "login_max_lockout_minutes",
+    )
+    @classmethod
+    def auth_positive_limits(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("session and login limits must be greater than 0")
+        return value
+
     @model_validator(mode="after")
     def analysis_overlap_less_than_chunk_size(self) -> "Settings":
         if self.analysis_chunk_overlap >= self.analysis_chunk_size:
             raise ValueError(
                 "ANALYSIS_CHUNK_OVERLAP must be smaller than ANALYSIS_CHUNK_SIZE"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def session_settings_consistent(self) -> "Settings":
+        if self.session_idle_minutes > self.session_absolute_hours * 60:
+            raise ValueError(
+                "SESSION_IDLE_MINUTES must not exceed SESSION_ABSOLUTE_HOURS"
+            )
+        if self.login_lockout_minutes > self.login_max_lockout_minutes:
+            raise ValueError(
+                "LOGIN_LOCKOUT_MINUTES must not exceed LOGIN_MAX_LOCKOUT_MINUTES"
+            )
+        if (
+            self.session_cookie_name.startswith(_HOST_COOKIE_PREFIX)
+            and not self.session_cookie_secure
+        ):
+            raise ValueError(
+                "A __Host- session cookie requires SESSION_COOKIE_SECURE=true"
+            )
+        if self.environment == "production" and not self.session_cookie_secure:
+            raise ValueError(
+                "SESSION_COOKIE_SECURE must be true when ENVIRONMENT=production"
             )
         return self
 

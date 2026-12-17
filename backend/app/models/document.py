@@ -1,5 +1,8 @@
 """Tables defined in sql/schema.sql plus ingestion fields from later revisions.
 
+Insights carry no owner column: ownership always resolves through
+``insights.document_id -> documents.owner_id``.
+
 These classes describe the database. API responses stay in the route's
 Pydantic models and are not these classes.
 """
@@ -29,12 +32,26 @@ _PROCESSING_UNIQUE = Index(
 )
 
 
+# Per-owner duplicate detection (Phase 1D.6). Ownerless legacy/ETL rows are
+# excluded so pre-existing duplicate hashes never block the migration.
+_OWNER_CONTENT_UNIQUE = Index(
+    "uq_documents_owner_content_hash",
+    "owner_id",
+    "content_hash",
+    unique=True,
+    postgresql_where=text("owner_id IS NOT NULL"),
+    sqlite_where=text("owner_id IS NOT NULL"),
+)
+
+
 class Document(Base):
     __tablename__ = "documents"
     __table_args__ = (
         Index("idx_documents_ingested_at", "ingested_at"),
         Index("idx_documents_content_hash", "content_hash"),
         Index("ix_documents_storage_key", "storage_key", unique=True),
+        Index("ix_documents_owner_ingested", "owner_id", "ingested_at", "id"),
+        _OWNER_CONTENT_UNIQUE,
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -52,6 +69,11 @@ class Document(Base):
     content_hash: Mapped[str] = mapped_column(Text, nullable=False)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=False), nullable=False)
+    # NULL means unowned (legacy upload or ETL). Unowned rows are invisible to
+    # every user until an operator assigns them through the admin CLI.
+    owner_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="RESTRICT", name="fk_documents_owner_id_users"), nullable=True
+    )
 
     insights: Mapped[list["Insight"]] = relationship(back_populates="document")
 

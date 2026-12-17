@@ -33,6 +33,17 @@ _SETTINGS_ENV = (
     "ANALYSIS_MAX_PROVIDER_CALLS",
     "ANALYSIS_MAX_OUTPUT_TOKENS",
     "ANALYSIS_CHARS_PER_TOKEN",
+    "SESSION_COOKIE_NAME",
+    "SESSION_COOKIE_SECURE",
+    "SESSION_COOKIE_SAMESITE",
+    "SESSION_IDLE_MINUTES",
+    "SESSION_ABSOLUTE_HOURS",
+    "LOGIN_MAX_FAILURES",
+    "LOGIN_IP_MAX_FAILURES",
+    "LOGIN_WINDOW_MINUTES",
+    "LOGIN_LOCKOUT_MINUTES",
+    "LOGIN_MAX_LOCKOUT_MINUTES",
+    "TRUST_PROXY_HEADERS",
 )
 
 
@@ -121,6 +132,8 @@ def test_environment_overrides(clean_env, monkeypatch):
     monkeypatch.setenv("LOG_LEVEL", "debug")
     monkeypatch.setenv("DOCUMENT_STORAGE_DIR", "/data/documents")
     monkeypatch.setenv("MAX_UPLOAD_BYTES", "10485760")
+    # Production refuses non-Secure session cookies (Phase 1D.6).
+    monkeypatch.setenv("SESSION_COOKIE_SECURE", "true")
 
     settings = Settings(_env_file=None)
 
@@ -169,6 +182,16 @@ def test_postgresql_psycopg_scheme_is_valid(clean_env):
         ("analysis_max_provider_calls", 0),
         ("analysis_max_output_tokens", 0),
         ("analysis_chars_per_token", 0),
+        ("session_cookie_name", "  "),
+        ("session_cookie_name", "bad name;"),
+        ("session_cookie_samesite", "none"),
+        ("session_idle_minutes", 0),
+        ("session_absolute_hours", 0),
+        ("login_max_failures", 0),
+        ("login_ip_max_failures", 0),
+        ("login_window_minutes", 0),
+        ("login_lockout_minutes", 0),
+        ("login_max_lockout_minutes", 0),
     ],
 )
 def test_invalid_configuration_is_rejected(clean_env, field, value):
@@ -251,4 +274,48 @@ def test_fastapi_app_uses_configured_name():
     from main import app
 
     assert app.title == "CivicLens API"
+
+
+def test_session_defaults_are_conservative(clean_env):
+    settings = Settings(_env_file=None)
+
+    assert settings.session_cookie_name == "civiclens_session"
+    assert settings.session_cookie_secure is False
+    assert settings.session_cookie_samesite == "strict"
+    assert settings.session_idle_minutes == 120
+    assert settings.session_absolute_hours == 12
+    assert settings.login_max_failures == 5
+    assert settings.login_ip_max_failures == 30
+    assert settings.login_window_minutes == 15
+    assert settings.login_lockout_minutes == 15
+    assert settings.login_max_lockout_minutes == 60
+    assert settings.trust_proxy_headers is False
+
+
+def test_production_requires_secure_session_cookie(clean_env):
+    with pytest.raises(ValidationError, match="SESSION_COOKIE_SECURE must be true"):
+        Settings(_env_file=None, environment="production")
+
+    settings = Settings(
+        _env_file=None,
+        environment="production",
+        session_cookie_secure=True,
+        session_cookie_name="__Host-civiclens_session",
+    )
+    assert settings.session_cookie_name == "__Host-civiclens_session"
+
+
+def test_host_prefixed_cookie_requires_secure(clean_env):
+    with pytest.raises(ValidationError, match="__Host- session cookie requires"):
+        Settings(_env_file=None, session_cookie_name="__Host-civiclens_session")
+
+
+def test_idle_timeout_cannot_exceed_absolute_lifetime(clean_env):
+    with pytest.raises(ValidationError, match="SESSION_IDLE_MINUTES"):
+        Settings(_env_file=None, session_idle_minutes=121, session_absolute_hours=2)
+
+
+def test_lockout_cannot_exceed_maximum(clean_env):
+    with pytest.raises(ValidationError, match="LOGIN_LOCKOUT_MINUTES"):
+        Settings(_env_file=None, login_lockout_minutes=90, login_max_lockout_minutes=60)
 

@@ -74,6 +74,25 @@ def _isolate_model_imports():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _fast_password_hashing(monkeypatch):
+    """Argon2id with minimal cost so auth tests stay fast.
+
+    Production parameters are asserted separately in test_auth_passwords.py.
+    """
+    from argon2 import PasswordHasher, Type
+
+    import app.auth.passwords as passwords
+
+    monkeypatch.setattr(
+        passwords,
+        "_hasher",
+        PasswordHasher(time_cost=1, memory_cost=1024, parallelism=1, type=Type.ID),
+    )
+    monkeypatch.setattr(passwords, "_dummy_hash", None)
+    yield
+
+
 @pytest.fixture
 def storage_dir(tmp_path, monkeypatch):
     root = tmp_path / "documents"
@@ -100,6 +119,45 @@ def db_session(storage_dir):
         session.close()
         Base.metadata.drop_all(bind=engine)
         engine.dispose()
+
+
+@pytest.fixture
+def savepoint_engine(tmp_path):
+    """File-backed SQLite engine with working SAVEPOINT semantics.
+
+    pysqlite's implicit transaction handling breaks ``begin_nested``; this is
+    the SQLAlchemy-documented workaround. A temp file in WAL mode gives each
+    session its own connection (like PostgreSQL) so a CLI command and the
+    test's inspection session do not share one transaction.
+    """
+    from sqlalchemy import event
+
+    engine = create_engine(
+        f"sqlite:///{(tmp_path / 'auth.sqlite3').as_posix()}",
+        connect_args={"check_same_thread": False, "timeout": 5},
+    )
+
+    @event.listens_for(engine, "connect")
+    def _disable_pysqlite_transactions(dbapi_connection, _record):
+        dbapi_connection.isolation_level = None
+        dbapi_connection.execute("PRAGMA journal_mode=WAL")
+        dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
+    @event.listens_for(engine, "begin")
+    def _emit_begin(connection):
+        connection.exec_driver_sql("BEGIN")
+
+    Base.metadata.create_all(bind=engine)
+    try:
+        yield engine
+    finally:
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
+
+
+@pytest.fixture
+def savepoint_session_factory(savepoint_engine):
+    return sessionmaker(bind=savepoint_engine, autocommit=False, autoflush=False)
 
 
 @pytest.fixture
