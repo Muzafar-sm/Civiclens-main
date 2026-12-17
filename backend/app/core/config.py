@@ -9,6 +9,7 @@ raises when a connection is actually requested, instead of guessing a host.
 """
 
 from functools import lru_cache
+from urllib.parse import urlsplit
 from pathlib import Path
 from typing import Literal
 
@@ -25,6 +26,11 @@ _DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 # Configurable default; override with OPENAI_MODEL. Not assumed permanently valid.
 _DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 _DEFAULT_OPENAI_TIMEOUT = 60.0
+# Hard wall-clock limit for one provider call (no SDK retries). See Stage 4.
+_DEFAULT_OPENAI_CALL_DEADLINE = 120.0
+# Processing lease: must outlive one provider call by at least this margin.
+LEASE_SAFETY_MARGIN_SECONDS = 60
+_DEFAULT_ANALYSIS_LEASE_SECONDS = 300
 # Conservative analysis-engine defaults (Phase 1D.2). Character-based chunking.
 _DEFAULT_ANALYSIS_CHUNK_SIZE = 4000
 _DEFAULT_ANALYSIS_CHUNK_OVERLAP = 400
@@ -32,6 +38,38 @@ _DEFAULT_ANALYSIS_MAX_CHUNKS = 40
 _DEFAULT_ANALYSIS_MAX_PROVIDER_CALLS = 45
 _DEFAULT_ANALYSIS_MAX_OUTPUT_TOKENS = 4096
 _DEFAULT_ANALYSIS_CHARS_PER_TOKEN = 4.0
+# Server-side sessions (Phase 1D.6). Cookie value is an opaque random token.
+_DEFAULT_SESSION_COOKIE_NAME = "civiclens_session"
+_HOST_COOKIE_PREFIX = "__Host-"
+# Explicit local frontend origin. Used only outside production when CORS_ORIGINS is unset.
+_DEV_CORS_ORIGINS = "http://localhost:3000"
+_DEFAULT_SESSION_IDLE_MINUTES = 120
+_DEFAULT_SESSION_ABSOLUTE_HOURS = 12
+# Login brute-force throttling.
+_DEFAULT_LOGIN_MAX_FAILURES = 5
+_DEFAULT_LOGIN_IP_MAX_FAILURES = 30
+_DEFAULT_LOGIN_WINDOW_MINUTES = 15
+_DEFAULT_LOGIN_LOCKOUT_MINUTES = 15
+_DEFAULT_LOGIN_MAX_LOCKOUT_MINUTES = 60
+
+
+def _normalize_origin(raw: str) -> str:
+    """Return ``scheme://host[:port]`` or raise. Never accepts wildcards or paths."""
+    text = raw.strip().rstrip("/").lower()
+    if "*" in text:
+        raise ValueError("CORS_ORIGINS must not contain wildcards")
+    parts = urlsplit(text)
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.username
+        or parts.password
+        or parts.path
+        or parts.query
+        or parts.fragment
+    ):
+        raise ValueError(f"CORS_ORIGINS entry {raw.strip()!r} must be scheme://host[:port]")
+    return f"{parts.scheme}://{parts.netloc}"
 
 
 class Settings(BaseSettings):
@@ -51,7 +89,8 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = Field(default=8000, validation_alias="PORT")
     database_url: str | None = None
-    cors_origins: str = "*"
+    # Comma-separated exact browser origins. "*" is rejected. Required in production.
+    cors_origins: str | None = None
     log_level: str = "INFO"
     # Local default is repo/.data/documents. Compose sets /data/documents.
     document_storage_dir: str = str(_DEFAULT_DOCUMENT_STORAGE_DIR)
@@ -60,6 +99,10 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     openai_model: str = _DEFAULT_OPENAI_MODEL
     openai_timeout: float = _DEFAULT_OPENAI_TIMEOUT
+    # Total wall-clock deadline per provider call, enforced by closing the client.
+    openai_call_deadline_seconds: float = _DEFAULT_OPENAI_CALL_DEADLINE
+    # Processing lease renewed before each provider call (database clock).
+    analysis_lease_seconds: int = _DEFAULT_ANALYSIS_LEASE_SECONDS
     # Document analysis engine (Phase 1D.2). Used by app.ai.services.
     analysis_chunk_size: int = _DEFAULT_ANALYSIS_CHUNK_SIZE
     analysis_chunk_overlap: int = _DEFAULT_ANALYSIS_CHUNK_OVERLAP
@@ -67,6 +110,20 @@ class Settings(BaseSettings):
     analysis_max_provider_calls: int = _DEFAULT_ANALYSIS_MAX_PROVIDER_CALLS
     analysis_max_output_tokens: int = _DEFAULT_ANALYSIS_MAX_OUTPUT_TOKENS
     analysis_chars_per_token: float = _DEFAULT_ANALYSIS_CHARS_PER_TOKEN
+    # Sessions. Production requires SESSION_COOKIE_SECURE=true (validated below).
+    session_cookie_name: str = _DEFAULT_SESSION_COOKIE_NAME
+    session_cookie_secure: bool = False
+    session_cookie_samesite: Literal["strict", "lax"] = "strict"
+    session_idle_minutes: int = _DEFAULT_SESSION_IDLE_MINUTES
+    session_absolute_hours: int = _DEFAULT_SESSION_ABSOLUTE_HOURS
+    # Login throttling. Counters live in the login_throttle table.
+    login_max_failures: int = _DEFAULT_LOGIN_MAX_FAILURES
+    login_ip_max_failures: int = _DEFAULT_LOGIN_IP_MAX_FAILURES
+    login_window_minutes: int = _DEFAULT_LOGIN_WINDOW_MINUTES
+    login_lockout_minutes: int = _DEFAULT_LOGIN_LOCKOUT_MINUTES
+    login_max_lockout_minutes: int = _DEFAULT_LOGIN_MAX_LOCKOUT_MINUTES
+    # Only trust X-Forwarded-For behind a known reverse proxy.
+    trust_proxy_headers: bool = False
 
     @field_validator("app_name", "api_host")
     @classmethod
@@ -100,10 +157,13 @@ class Settings(BaseSettings):
 
     @field_validator("cors_origins")
     @classmethod
-    def origins_not_empty(cls, value: str) -> str:
-        if not [item for item in value.split(",") if item.strip()]:
+    def origins_explicit(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        origins = [_normalize_origin(item) for item in value.split(",") if item.strip()]
+        if not origins:
             raise ValueError("CORS_ORIGINS must include at least one origin")
-        return value
+        return ",".join(origins)
 
     @field_validator("log_level")
     @classmethod
@@ -152,6 +212,13 @@ class Settings(BaseSettings):
             raise ValueError("OPENAI_TIMEOUT must be greater than 0")
         return value
 
+    @field_validator("openai_call_deadline_seconds", "analysis_lease_seconds")
+    @classmethod
+    def deadline_and_lease_positive(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("OPENAI_CALL_DEADLINE_SECONDS and ANALYSIS_LEASE_SECONDS must be > 0")
+        return value
+
     @field_validator("analysis_chunk_size")
     @classmethod
     def analysis_chunk_size_positive(cls, value: int) -> int:
@@ -184,6 +251,36 @@ class Settings(BaseSettings):
             raise ValueError("ANALYSIS_CHARS_PER_TOKEN must be greater than 0")
         return value
 
+    @field_validator("session_cookie_name")
+    @classmethod
+    def session_cookie_name_valid(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("SESSION_COOKIE_NAME must not be empty")
+        allowed = set(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+        )
+        if not set(text) <= allowed:
+            raise ValueError(
+                "SESSION_COOKIE_NAME may contain only letters, digits, '_' and '-'"
+            )
+        return text
+
+    @field_validator(
+        "session_idle_minutes",
+        "session_absolute_hours",
+        "login_max_failures",
+        "login_ip_max_failures",
+        "login_window_minutes",
+        "login_lockout_minutes",
+        "login_max_lockout_minutes",
+    )
+    @classmethod
+    def auth_positive_limits(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("session and login limits must be greater than 0")
+        return value
+
     @model_validator(mode="after")
     def analysis_overlap_less_than_chunk_size(self) -> "Settings":
         if self.analysis_chunk_overlap >= self.analysis_chunk_size:
@@ -192,9 +289,59 @@ class Settings(BaseSettings):
             )
         return self
 
+    @model_validator(mode="after")
+    def lease_outlives_provider_call(self) -> "Settings":
+        # Connect/DNS stalls are bounded by the per-operation timeout, not by
+        # closing the client, so it must stay strictly inside the deadline.
+        if self.openai_timeout >= self.openai_call_deadline_seconds:
+            raise ValueError(
+                "OPENAI_TIMEOUT must be less than OPENAI_CALL_DEADLINE_SECONDS "
+                f"(got {self.openai_timeout:g} >= {self.openai_call_deadline_seconds:g})"
+            )
+        # A lease must never expire while a legitimate provider call is running.
+        required = self.openai_call_deadline_seconds + LEASE_SAFETY_MARGIN_SECONDS
+        if self.analysis_lease_seconds < required:
+            raise ValueError(
+                "ANALYSIS_LEASE_SECONDS must be at least OPENAI_CALL_DEADLINE_SECONDS + "
+                f"{LEASE_SAFETY_MARGIN_SECONDS} (got {self.analysis_lease_seconds}, "
+                f"need >= {required:g})"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def session_settings_consistent(self) -> "Settings":
+        if self.session_idle_minutes > self.session_absolute_hours * 60:
+            raise ValueError(
+                "SESSION_IDLE_MINUTES must not exceed SESSION_ABSOLUTE_HOURS"
+            )
+        if self.login_lockout_minutes > self.login_max_lockout_minutes:
+            raise ValueError(
+                "LOGIN_LOCKOUT_MINUTES must not exceed LOGIN_MAX_LOCKOUT_MINUTES"
+            )
+        if (
+            self.session_cookie_name.startswith(_HOST_COOKIE_PREFIX)
+            and not self.session_cookie_secure
+        ):
+            raise ValueError(
+                "A __Host- session cookie requires SESSION_COOKIE_SECURE=true"
+            )
+        if self.cors_origins is None:
+            if self.environment == "production":
+                raise ValueError("CORS_ORIGINS must be set explicitly when ENVIRONMENT=production")
+            self.cors_origins = _DEV_CORS_ORIGINS
+        if self.environment == "production" and any(
+            not origin.startswith("https://") for origin in self.cors_origin_list
+        ):
+            raise ValueError("CORS_ORIGINS must use https:// when ENVIRONMENT=production")
+        if self.environment == "production" and not self.session_cookie_secure:
+            raise ValueError(
+                "SESSION_COOKIE_SECURE must be true when ENVIRONMENT=production"
+            )
+        return self
+
     @property
     def cors_origin_list(self) -> list[str]:
-        return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
+        return [item for item in (self.cors_origins or "").split(",") if item]
 
 
 @lru_cache

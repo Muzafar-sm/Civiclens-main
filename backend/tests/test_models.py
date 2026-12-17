@@ -46,7 +46,13 @@ def test_documents_table_matches_schema():
         "content_hash",
         "error_message",
         "updated_at",
+        "owner_id",
     ]
+    assert isinstance(table.c.owner_id.type, Integer)
+    assert table.c.owner_id.nullable is True
+    owner_fk = next(iter(table.c.owner_id.foreign_keys))
+    assert owner_fk.target_fullname == "users.id"
+    assert owner_fk.ondelete == "RESTRICT"
     assert isinstance(table.c.filename.type, Text)
     assert table.c.filename.nullable is False
     assert isinstance(table.c.source_url.type, Text)
@@ -81,7 +87,17 @@ def test_documents_table_matches_schema():
         "idx_documents_ingested_at",
         "idx_documents_content_hash",
         "ix_documents_storage_key",
+        "ix_documents_owner_ingested",
+        "uq_documents_owner_content_hash",
     }
+    owner_hash_index = next(
+        index for index in table.indexes if index.name == "uq_documents_owner_content_hash"
+    )
+    assert owner_hash_index.unique is True
+    assert [c.name for c in owner_hash_index.columns] == ["owner_id", "content_hash"]
+    assert "owner_id IS NOT NULL" in str(
+        owner_hash_index.dialect_options["postgresql"]["where"]
+    )
     storage_key_index = next(
         index for index in table.indexes if index.name == "ix_documents_storage_key"
     )
@@ -116,7 +132,10 @@ def test_insights_table_matches_schema():
         "input_hash",
         "error_message",
         "completed_at",
+        "lease_expires_at",
     ]
+    assert table.c.lease_expires_at.nullable is True
+    assert table.c.lease_expires_at.type.impl.timezone is True
     assert len(foreign_keys) == 1
     assert foreign_keys[0].column.table.name == "documents"
     assert foreign_keys[0].column.name == "id"
@@ -155,7 +174,15 @@ def test_insights_table_matches_schema():
 def test_models_share_backend_metadata():
     assert Document.__table__.metadata is Base.metadata
     assert Insight.__table__.metadata is Base.metadata
-    assert set(Base.metadata.tables) == {"documents", "insights"}
+    assert set(Base.metadata.tables) == {
+        "documents",
+        "insights",
+        "users",
+        "user_sessions",
+        "login_throttle",
+        "audit_events",
+    }
+    assert "owner_id" not in Insight.__table__.c
     assert Document.insights.property.mapper.class_ is Insight
     assert Insight.document.property.mapper.class_ is Document
 

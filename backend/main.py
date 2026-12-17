@@ -1,30 +1,36 @@
 import logging
-from typing import Dict
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.ai.models import ai_models
-from app.api import analysis, document
+from app.api import analysis, auth, document
 from app.core.config import get_settings
 
 settings = get_settings()
 logging.basicConfig(level=getattr(logging, settings.log_level))
 
+_is_production = settings.environment == "production"
+
 app = FastAPI(
     title=settings.app_name,
     description="AI-Powered Civic Policy Analyzer API",
-    version="1.0.0"
+    version="1.0.0",
+    # The schema publishes every route; keep it out of production.
+    docs_url=None if _is_production else "/docs",
+    redoc_url=None if _is_production else "/redoc",
+    openapi_url=None if _is_production else "/openapi.json",
 )
 
-# Configure CORS
+# Exact origins only (Settings rejects "*"). Credentials are needed for the
+# session cookie; methods and headers are limited to what the frontend sends.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Content-Type", "X-CSRF-Token"],
 )
 
 # Initialize AI models
@@ -44,12 +50,9 @@ async def not_found_exception_handler(request, exc):
     )
 
 # Include routers
+app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(document.router, prefix="/api/documents", tags=["documents"])
 app.include_router(analysis.router, prefix="/api/documents", tags=["analysis"])
-
-@app.get("/")
-async def root() -> Dict[str, str]:
-    return {"message": "Welcome to CivicLens API"}
 
 @app.get("/health")
 async def health_check() -> JSONResponse:

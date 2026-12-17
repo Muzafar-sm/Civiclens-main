@@ -27,12 +27,25 @@ _SETTINGS_ENV = (
     "OPENAI_API_KEY",
     "OPENAI_MODEL",
     "OPENAI_TIMEOUT",
+    "OPENAI_CALL_DEADLINE_SECONDS",
+    "ANALYSIS_LEASE_SECONDS",
     "ANALYSIS_CHUNK_SIZE",
     "ANALYSIS_CHUNK_OVERLAP",
     "ANALYSIS_MAX_CHUNKS",
     "ANALYSIS_MAX_PROVIDER_CALLS",
     "ANALYSIS_MAX_OUTPUT_TOKENS",
     "ANALYSIS_CHARS_PER_TOKEN",
+    "SESSION_COOKIE_NAME",
+    "SESSION_COOKIE_SECURE",
+    "SESSION_COOKIE_SAMESITE",
+    "SESSION_IDLE_MINUTES",
+    "SESSION_ABSOLUTE_HOURS",
+    "LOGIN_MAX_FAILURES",
+    "LOGIN_IP_MAX_FAILURES",
+    "LOGIN_WINDOW_MINUTES",
+    "LOGIN_LOCKOUT_MINUTES",
+    "LOGIN_MAX_LOCKOUT_MINUTES",
+    "TRUST_PROXY_HEADERS",
 )
 
 
@@ -54,7 +67,7 @@ def test_default_configuration(clean_env):
     assert settings.api_host == "0.0.0.0"
     assert settings.api_port == 8000
     assert settings.database_url is None
-    assert settings.cors_origin_list == ["*"]
+    assert settings.cors_origin_list == ["http://localhost:3000"]
     assert settings.log_level == "INFO"
     assert settings.document_storage_dir.endswith(
         str(Path(".data") / "documents")
@@ -117,10 +130,12 @@ def test_environment_overrides(clean_env, monkeypatch):
     monkeypatch.setenv("API_HOST", "127.0.0.1")
     monkeypatch.setenv("PORT", "9001")
     monkeypatch.setenv("DATABASE_URL", _UNIT_DATABASE_URL)
-    monkeypatch.setenv("CORS_ORIGINS", "http://localhost:3000, https://example.test")
+    monkeypatch.setenv("CORS_ORIGINS", "https://app.example.test, https://example.test/")
     monkeypatch.setenv("LOG_LEVEL", "debug")
     monkeypatch.setenv("DOCUMENT_STORAGE_DIR", "/data/documents")
     monkeypatch.setenv("MAX_UPLOAD_BYTES", "10485760")
+    # Production refuses non-Secure session cookies (Phase 1D.6).
+    monkeypatch.setenv("SESSION_COOKIE_SECURE", "true")
 
     settings = Settings(_env_file=None)
 
@@ -130,7 +145,7 @@ def test_environment_overrides(clean_env, monkeypatch):
     assert settings.api_host == "127.0.0.1"
     assert settings.api_port == 9001
     assert settings.database_url == _UNIT_DATABASE_URL
-    assert settings.cors_origin_list == ["http://localhost:3000", "https://example.test"]
+    assert settings.cors_origin_list == ["https://app.example.test", "https://example.test"]
     assert settings.log_level == "DEBUG"
     assert settings.document_storage_dir == "/data/documents"
     assert settings.max_upload_bytes == 10485760
@@ -155,6 +170,14 @@ def test_postgresql_psycopg_scheme_is_valid(clean_env):
         ("api_port", 70000),
         ("log_level", "verbose"),
         ("cors_origins", " , "),
+        ("cors_origins", "*"),
+        ("cors_origins", "http://localhost:3000,*"),
+        ("cors_origins", "https://*.example.test"),
+        ("cors_origins", "localhost:3000"),
+        ("cors_origins", "ftp://example.test"),
+        ("cors_origins", "https://example.test/app"),
+        ("cors_origins", "https://example.test?x=1"),
+        ("cors_origins", "https://user:pw@example.test"),
         ("app_name", "  "),
         ("api_host", ""),
         ("document_storage_dir", "  "),
@@ -169,6 +192,16 @@ def test_postgresql_psycopg_scheme_is_valid(clean_env):
         ("analysis_max_provider_calls", 0),
         ("analysis_max_output_tokens", 0),
         ("analysis_chars_per_token", 0),
+        ("session_cookie_name", "  "),
+        ("session_cookie_name", "bad name;"),
+        ("session_cookie_samesite", "none"),
+        ("session_idle_minutes", 0),
+        ("session_absolute_hours", 0),
+        ("login_max_failures", 0),
+        ("login_ip_max_failures", 0),
+        ("login_window_minutes", 0),
+        ("login_lockout_minutes", 0),
+        ("login_max_lockout_minutes", 0),
     ],
 )
 def test_invalid_configuration_is_rejected(clean_env, field, value):
@@ -252,3 +285,70 @@ def test_fastapi_app_uses_configured_name():
 
     assert app.title == "CivicLens API"
 
+
+def test_session_defaults_are_conservative(clean_env):
+    settings = Settings(_env_file=None)
+
+    assert settings.session_cookie_name == "civiclens_session"
+    assert settings.session_cookie_secure is False
+    assert settings.session_cookie_samesite == "strict"
+    assert settings.session_idle_minutes == 120
+    assert settings.session_absolute_hours == 12
+    assert settings.login_max_failures == 5
+    assert settings.login_ip_max_failures == 30
+    assert settings.login_window_minutes == 15
+    assert settings.login_lockout_minutes == 15
+    assert settings.login_max_lockout_minutes == 60
+    assert settings.trust_proxy_headers is False
+
+
+def test_production_requires_secure_session_cookie(clean_env):
+    with pytest.raises(ValidationError, match="SESSION_COOKIE_SECURE must be true"):
+        Settings(_env_file=None, environment="production", cors_origins="https://a.test")
+
+    settings = Settings(
+        _env_file=None,
+        environment="production",
+        session_cookie_secure=True,
+        session_cookie_name="__Host-civiclens_session",
+        cors_origins="https://app.example.test",
+    )
+    assert settings.session_cookie_name == "__Host-civiclens_session"
+
+
+def test_host_prefixed_cookie_requires_secure(clean_env):
+    with pytest.raises(ValidationError, match="__Host- session cookie requires"):
+        Settings(_env_file=None, session_cookie_name="__Host-civiclens_session")
+
+
+def test_idle_timeout_cannot_exceed_absolute_lifetime(clean_env):
+    with pytest.raises(ValidationError, match="SESSION_IDLE_MINUTES"):
+        Settings(_env_file=None, session_idle_minutes=121, session_absolute_hours=2)
+
+
+def test_lockout_cannot_exceed_maximum(clean_env):
+    with pytest.raises(ValidationError, match="LOGIN_LOCKOUT_MINUTES"):
+        Settings(_env_file=None, login_lockout_minutes=90, login_max_lockout_minutes=60)
+
+
+def test_cors_origins_are_normalised(clean_env):
+    settings = Settings(_env_file=None, cors_origins=" HTTP://LocalHost:3000/ ,https://a.test:8443")
+    assert settings.cors_origin_list == ["http://localhost:3000", "https://a.test:8443"]
+
+
+def test_production_requires_explicit_https_cors_origins(clean_env):
+    with pytest.raises(ValidationError, match="CORS_ORIGINS must be set explicitly"):
+        Settings(_env_file=None, environment="production", session_cookie_secure=True)
+    with pytest.raises(ValidationError, match="must use https://"):
+        Settings(
+            _env_file=None,
+            environment="production",
+            session_cookie_secure=True,
+            cors_origins="https://a.test,http://localhost:3000",
+        )
+
+
+def test_dev_default_is_explicit_localhost_not_wildcard(clean_env):
+    for environment in ("development", "test"):
+        settings = Settings(_env_file=None, environment=environment)
+        assert settings.cors_origin_list == ["http://localhost:3000"]

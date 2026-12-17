@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from dotenv import load_dotenv
+from sqlalchemy import or_
 from sqlalchemy.orm import sessionmaker
 
 logging.basicConfig(level=logging.INFO)
@@ -21,6 +22,68 @@ from app.core.config import get_settings  # noqa: E402
 from app.database import get_engine  # noqa: E402
 from app.models import Document, Insight  # noqa: E402
 from app.storage.local import LocalStorage, build_pipeline_storage_key  # noqa: E402
+
+
+# Phase 1D.6 ownership guard. API uploads use source_url "upload" and storage
+# keys shaped "{uuid}/{file}". Pipeline rows use "pipeline/..." keys, and
+# rows that pre-date the ingestion migration were backfilled to "legacy/...".
+_UPLOAD_SOURCE = "upload"
+_PIPELINE_KEY_PREFIXES = ("pipeline/", "legacy/")
+
+
+def _find_updatable_pipeline_document(session, filename: str):
+    """Return the ownerless pipeline document this run may update, or None.
+
+    A row qualifies only if ALL hold:
+    * same filename;
+    * ``owner_id IS NULL`` -- a user-owned document (uploaded, or a legacy row
+      an operator assigned) is never touched;
+    * not an API upload -- ``source_url IS NULL OR source_url <> 'upload'``.
+      The explicit IS NULL arm matters: in SQL ``NULL <> 'upload'`` is NULL,
+      not true, so legacy rows with no source would otherwise be skipped and
+      duplicated;
+    * a pipeline/legacy storage key namespace (never an upload key).
+
+    ``FOR UPDATE`` (PostgreSQL) locks the row; a concurrent CLI assignment
+    blocks until this run commits, and PostgreSQL re-checks ``owner_id IS
+    NULL`` for a row assigned while we waited. Oldest id wins if several
+    ownerless pipeline rows share a filename.
+    """
+    candidates = (
+        session.query(Document)
+        .filter(
+            Document.filename == filename,
+            Document.owner_id.is_(None),
+            or_(Document.source_url.is_(None), Document.source_url != _UPLOAD_SOURCE),
+            or_(
+                *[
+                    Document.storage_key.startswith(prefix, autoescape=True)
+                    for prefix in _PIPELINE_KEY_PREFIXES
+                ]
+            ),
+        )
+        .order_by(Document.id.asc())
+        .with_for_update()
+        .limit(2)
+        .all()
+    )
+    if len(candidates) > 1:
+        logger.warning(
+            "Several ownerless pipeline documents share filename %r; updating id=%s",
+            filename,
+            candidates[0].id,
+        )
+    return candidates[0] if candidates else None
+
+
+def _validate_ingestion_metadata(ingestion_metadata: list[dict]) -> None:
+    """Fail before any write if a row would masquerade as an API upload."""
+    for meta in ingestion_metadata:
+        if meta.get("source_url") == _UPLOAD_SOURCE:
+            raise ValueError(
+                f"Pipeline source_url {_UPLOAD_SOURCE!r} is reserved for API uploads "
+                f"(filename={meta.get('filename')!r})"
+            )
 
 
 def get_db_session():
@@ -57,7 +120,13 @@ def load_documents_and_insights(
     extraction_results: list[dict],
     insights_data: Optional[list[dict]] = None
 ):
-    """Load documents and insights into PostgreSQL."""
+    """Load documents and insights into PostgreSQL.
+
+    ETL documents are always ownerless (owner_id NULL) and therefore invisible
+    to every user until an operator explicitly assigns them. The loader only
+    ever updates ownerless pipeline rows; see _find_updatable_pipeline_document.
+    """
+    _validate_ingestion_metadata(ingestion_metadata)
     session = get_db_session()
     insights_data = insights_data or []
     created_keys: list[str] = []
@@ -67,7 +136,7 @@ def load_documents_and_insights(
         for ingest_meta in ingestion_metadata:
             filename = ingest_meta["filename"]
             
-            existing_doc = session.query(Document).filter_by(filename=filename).first()
+            existing_doc = _find_updatable_pipeline_document(session, filename)
             
             extraction_data = next(
                 (er for er in extraction_results if er["filename"] == filename),
@@ -105,6 +174,7 @@ def load_documents_and_insights(
                     content_hash=content_hash,
                     error_message=None,
                     updated_at=now,
+                    owner_id=None,  # ETL documents stay ownerless
                 )
                 session.add(doc)
                 session.flush()

@@ -159,7 +159,7 @@ def test_delete_with_insights_returns_409(client, db_session, storage_dir):
     assert list(storage_dir.rglob("note.txt"))
 
 
-def test_db_insert_failure_removes_stored_file(storage_dir, db_session):
+def test_db_insert_failure_removes_stored_file(storage_dir, db_session, test_user):
     from app.services.ingestion import ingest_upload
 
     storage = LocalStorage(storage_dir)
@@ -170,6 +170,7 @@ def test_db_insert_failure_removes_stored_file(storage_dir, db_session):
                 filename="note.txt",
                 content_type="text/plain",
                 data=b"payload",
+                owner_id=test_user.id,
                 storage=storage,
             )
             assert False, "expected failure"
@@ -178,7 +179,7 @@ def test_db_insert_failure_removes_stored_file(storage_dir, db_session):
     assert not any(path.is_file() for path in storage_dir.rglob("*"))
 
 
-def test_db_delete_failure_keeps_storage_object(storage_dir, db_session):
+def test_db_delete_failure_keeps_storage_object(storage_dir, db_session, test_user):
     from app.services.ingestion import delete_document, ingest_upload
 
     storage = LocalStorage(storage_dir)
@@ -187,13 +188,14 @@ def test_db_delete_failure_keeps_storage_object(storage_dir, db_session):
         filename="keep.txt",
         content_type="text/plain",
         data=b"keep-bytes",
+        owner_id=test_user.id,
         storage=storage,
     )
     assert list(storage_dir.rglob("keep.txt"))
 
     with patch.object(db_session, "commit", side_effect=RuntimeError("commit failed")):
         try:
-            delete_document(db_session, document.id, storage=storage)
+            delete_document(db_session, document.id, test_user.id, storage=storage)
             assert False, "expected failure"
         except RuntimeError:
             pass
@@ -204,7 +206,7 @@ def test_db_delete_failure_keeps_storage_object(storage_dir, db_session):
     assert list(storage_dir.rglob("keep.txt"))[0].read_bytes() == b"keep-bytes"
 
 
-def test_storage_delete_failure_after_db_delete_removes_row(storage_dir, db_session):
+def test_storage_delete_failure_after_db_delete_removes_row(storage_dir, db_session, test_user):
     from app.services.ingestion import delete_document, ingest_upload
 
     storage = LocalStorage(storage_dir)
@@ -213,13 +215,14 @@ def test_storage_delete_failure_after_db_delete_removes_row(storage_dir, db_sess
         filename="gone.txt",
         content_type="text/plain",
         data=b"gone-bytes",
+        owner_id=test_user.id,
         storage=storage,
     )
     doc_id = document.id
 
     with patch.object(storage, "delete", side_effect=OSError("unlink failed")):
         try:
-            delete_document(db_session, doc_id, storage=storage)
+            delete_document(db_session, doc_id, test_user.id, storage=storage)
             assert False, "expected failure"
         except OSError:
             pass

@@ -2,11 +2,23 @@
 
 Does not construct prompts, chunk documents, or persist results. Those belong
 to a later orchestration phase. The client is created lazily on first use.
+
+Phase 1D.6: every call has a hard total wall-clock deadline
+(OPENAI_CALL_DEADLINE_SECONDS). httpx's per-operation timeout alone does not
+bound a response that trickles bytes, so a timer closes the client at the
+deadline, which aborts the in-flight request. SDK retries are disabled
+(max_retries=0): a paid call is never repeated automatically.
+
+Consequence: a rate limit (429) or a server error (5xx) is not retried. The
+call raises ProviderRequestError ("OpenAI API error (status N)"), the Insight
+is marked failed, and the API answers 502. The user may start a new analysis;
+the SDK honours no Retry-After header because it makes no second attempt.
 """
 
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Any, NoReturn
 
 from pydantic import ValidationError
@@ -63,6 +75,7 @@ class OpenAIAnalysisProvider(AnalysisProvider):
         self._client = OpenAI(
             api_key=api_key,
             timeout=self._settings.openai_timeout,
+            max_retries=0,
         )
         return self._client
 
@@ -72,6 +85,18 @@ class OpenAIAnalysisProvider(AnalysisProvider):
             raise ProviderInvalidResponseError("Analysis input text is empty.")
 
         client = self._get_client()
+        deadline_hit = threading.Event()
+
+        def _abort_at_deadline() -> None:
+            deadline_hit.set()
+            try:
+                client.close()  # aborts the in-flight HTTP request
+            except Exception:  # pragma: no cover - best effort
+                logger.warning("Closing the OpenAI client at the deadline failed")
+
+        timer = threading.Timer(self._settings.openai_call_deadline_seconds, _abort_at_deadline)
+        timer.daemon = True
+        timer.start()
         try:
             # Structured output via SDK parse. Prompt content is intentionally
             # minimal in 1D.1; orchestration will supply real prompts later.
@@ -91,7 +116,18 @@ class OpenAIAnalysisProvider(AnalysisProvider):
                 max_tokens=self._settings.analysis_max_output_tokens,
             )
         except Exception as exc:
+            if deadline_hit.is_set():
+                self._client = None  # closed; the next call builds a new one
+                raise ProviderTimeoutError(
+                    "OpenAI request exceeded its total deadline."
+                ) from exc
             self._translate_exception(exc)
+        finally:
+            timer.cancel()
+        if deadline_hit.is_set():
+            # Fired as the call returned: discard rather than race the deadline.
+            self._client = None
+            raise ProviderTimeoutError("OpenAI request exceeded its total deadline.")
 
         assert completion is not None
         choice = completion.choices[0] if completion.choices else None

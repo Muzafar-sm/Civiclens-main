@@ -1,21 +1,28 @@
 """Document HTTP API.
 
 Upload persists original bytes and runs synchronous extraction only.
-Ask/summary/sentiment remain placeholders and are unchanged in behavior.
+
+Every route requires an authenticated session (Phase 1D.6). Reads use
+``get_current_user``; state changes use ``require_csrf_user`` (session +
+allow-listed Origin + X-CSRF-Token). Documents are owner-scoped: missing,
+foreign and ownerless documents all return the same 404.
+
+The former ask/summary/sentiment placeholder routes were removed.
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
-from app.ai.models import ai_models
+from app.auth.dependencies import get_current_user, require_csrf_user
 from app.database import get_db
-from app.models import Document
+from app.models import Document, User
 from app.services.ingestion import (
     DocumentConflictError,
     DocumentValidationError,
@@ -25,6 +32,8 @@ from app.services.ingestion import (
     ingest_upload,
     list_documents,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -52,10 +61,6 @@ class DocumentStatusResponse(BaseModel):
     updated_at: datetime
 
 
-class QuestionRequest(BaseModel):
-    question: str
-
-
 def _metadata_response(document: Document, *, include_text: bool = False) -> DocumentMetadataResponse:
     return DocumentMetadataResponse(
         id=document.id,
@@ -76,6 +81,7 @@ def _metadata_response(document: Document, *, include_text: bool = False) -> Doc
 async def upload_document(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
+    user: User = Depends(require_csrf_user),
 ):
     """Upload a PDF or TXT file, persist original bytes, and extract text."""
     data = await file.read()
@@ -85,6 +91,7 @@ async def upload_document(
             filename=file.filename,
             content_type=file.content_type,
             data=data,
+            owner_id=user.id,
         )
     except DuplicateDocumentError as exc:
         raise HTTPException(
@@ -97,24 +104,33 @@ async def upload_document(
     except DocumentValidationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except Exception as exc:
+        # Internal details stay in the server log, never in the response.
+        logger.exception("Upload ingestion failed (%s)", exc.__class__.__name__)
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to ingest upload: {exc}",
-        ) from exc
+            detail="Failed to ingest upload.",
+        ) from None
 
     return _metadata_response(document)
 
 
 @router.get("", response_model=list[DocumentMetadataResponse])
 @router.get("/", response_model=list[DocumentMetadataResponse], include_in_schema=False)
-def list_uploaded_documents(db: Session = Depends(get_db)):
-    documents = list_documents(db)
+def list_uploaded_documents(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    documents = list_documents(db, user.id)
     return [_metadata_response(document) for document in documents]
 
 
 @router.get("/{document_id}/status", response_model=DocumentStatusResponse)
-def get_document_status(document_id: int, db: Session = Depends(get_db)):
-    document = get_document(db, document_id)
+def get_document_status(
+    document_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    document = get_document(db, document_id, user.id)
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found")
     return DocumentStatusResponse(
@@ -130,92 +146,30 @@ def get_document_detail(
     document_id: int,
     include_text: bool = Query(False),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    document = get_document(db, document_id)
+    document = get_document(db, document_id, user.id)
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found")
     return _metadata_response(document, include_text=include_text)
 
 
 @router.delete("/{document_id}", status_code=204)
-def remove_document(document_id: int, db: Session = Depends(get_db)):
+def remove_document(
+    document_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_csrf_user),
+):
     try:
-        delete_document(db, document_id)
+        delete_document(db, document_id, user.id)
     except LookupError:
         raise HTTPException(status_code=404, detail="Document not found") from None
     except DocumentConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
+        logger.exception("Document delete failed (%s)", exc.__class__.__name__)
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to delete document: {exc}",
-        ) from exc
+            detail="Failed to delete document.",
+        ) from None
     return None
-
-
-@router.post("/{document_id}/ask")
-async def ask_question(document_id: str, request: QuestionRequest = Body(...)):
-    """Ask a question about the document"""
-    try:
-        question = request.question
-        print(f"Backend: Received question for document {document_id}: {question}")
-
-        # Simulate loading document text content (replace with actual DB or storage retrieval)
-        document_text = (
-            "The slow growth of .IN domain registrations before the new policy was introduced "
-            "was mainly due to high registration costs, lack of awareness among potential users, "
-            "and limited marketing efforts by the registry. Additionally, complex registration "
-            "processes and restrictions on registrants contributed to the slow adoption."
-        )
-
-        qa_pipeline = ai_models.get_qa_pipeline()
-        qa_result = qa_pipeline(question=question, context=document_text)
-
-        answer = qa_result.get("answer", "Answer not available.")
-        confidence = qa_result.get("score", 0.0)
-
-        print(f"Backend: QA answer generated: {answer} with confidence {confidence}")
-
-        return {
-            "answer": answer,
-            "confidence": confidence,
-        }
-    except Exception as e:
-        print(f"Backend QA error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.get("/{document_id}/summary")
-async def get_summary(document_id: str, complexity: str = "citizen"):
-    """Get document summary at specified complexity level"""
-    try:
-        print(
-            f"Backend: Received request for summary of document {document_id} "
-            f"at complexity {complexity}"
-        )
-        placeholder_summary = (
-            f"This is a placeholder summary for document {document_id} "
-            f"at {complexity} complexity."
-        )
-        return {
-            "summary": placeholder_summary,
-            "complexity": complexity,
-        }
-    except Exception as e:
-        print(f"Backend summary error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.get("/{document_id}/sentiment")
-async def get_sentiment(document_id: str):
-    """Get sentiment analysis for the document"""
-    try:
-        print(f"Backend: Received request for sentiment of document {document_id}")
-        return {
-            "positive": 0.6,
-            "negative": 0.3,
-            "neutral": 0.1,
-        }
-    except Exception as e:
-        print(f"Backend sentiment error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))

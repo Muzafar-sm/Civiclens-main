@@ -1,4 +1,9 @@
-"""Coordinate API document upload persistence and synchronous extraction."""
+"""Coordinate API document upload persistence and synchronous extraction.
+
+Every function is scoped to an owner (Phase 1D.6). Duplicate detection only
+considers the uploader's own documents, so a 409 never reveals that another
+user (or an ownerless legacy row) holds the same content.
+"""
 
 from __future__ import annotations
 
@@ -7,10 +12,13 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models import Document, Insight
+from app.services.access import get_owned_document, owned_documents, require_owner_id
 from app.services.extraction import extract_document
 from app.storage.local import LocalStorage, build_storage_key
 
@@ -91,20 +99,21 @@ def ingest_upload(
     filename: str | None,
     content_type: str | None,
     data: bytes,
+    owner_id: int,
     storage: LocalStorage | None = None,
 ) -> Document:
     """Validate, store original bytes, persist metadata, extract text, update status.
 
     SHA-256 and byte_size always describe ``data`` (the original uploaded bytes).
+    The new document belongs to ``owner_id``.
     """
+    owner_id = require_owner_id(owner_id)
     normalized_type = _validate_upload(filename, content_type, data)
     content_hash = hashlib.sha256(data).hexdigest()
 
-    existing = (
-        session.query(Document).filter(Document.content_hash == content_hash).first()
-    )
-    if existing is not None:
-        raise DuplicateDocumentError(existing.id)
+    existing_id = _owned_duplicate_id(session, owner_id, content_hash)
+    if existing_id is not None:
+        raise DuplicateDocumentError(existing_id)
 
     storage = storage or get_storage()
     storage_key = build_storage_key(filename)
@@ -125,10 +134,20 @@ def ingest_upload(
         content_hash=content_hash,
         error_message=None,
         updated_at=now,
+        owner_id=owner_id,
     )
     try:
         session.add(document)
         session.flush()
+    except IntegrityError:
+        # Concurrent upload of the same bytes by the same owner lost the race
+        # on uq_documents_owner_content_hash.
+        session.rollback()
+        storage.delete(storage_key)
+        existing_id = _owned_duplicate_id(session, owner_id, content_hash)
+        if existing_id is not None:
+            raise DuplicateDocumentError(existing_id) from None
+        raise
     except Exception:
         storage.delete(storage_key)
         raise
@@ -164,24 +183,37 @@ def ingest_upload(
     return document
 
 
-def list_documents(session: Session) -> list[Document]:
-    return (
-        session.query(Document)
-        .order_by(Document.ingested_at.desc(), Document.id.desc())
-        .all()
+def _owned_duplicate_id(session: Session, owner_id: int, content_hash: str) -> int | None:
+    return session.execute(
+        select(Document.id).where(
+            Document.owner_id == require_owner_id(owner_id),
+            Document.content_hash == content_hash,
+        )
+    ).scalars().first()
+
+
+def list_documents(session: Session, owner_id: int) -> list[Document]:
+    return list(
+        session.execute(
+            owned_documents(owner_id).order_by(
+                Document.ingested_at.desc(), Document.id.desc()
+            )
+        ).scalars()
     )
 
 
-def get_document(session: Session, document_id: int) -> Document | None:
-    return session.get(Document, document_id)
+def get_document(session: Session, document_id: int, owner_id: int) -> Document | None:
+    """The owner's document, or None (missing, foreign and ownerless look alike)."""
+    return get_owned_document(session, document_id, owner_id)
 
 
 def delete_document(
     session: Session,
     document_id: int,
+    owner_id: int,
     storage: LocalStorage | None = None,
 ) -> None:
-    document = session.get(Document, document_id)
+    document = get_owned_document(session, document_id, owner_id, for_update=True)
     if document is None:
         raise LookupError(document_id)
 

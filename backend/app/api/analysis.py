@@ -1,4 +1,9 @@
-"""HTTP endpoints for explicit document analysis and insight history."""
+"""HTTP endpoints for explicit document analysis and insight history.
+
+All routes require a session and inherit document ownership (Phase 1D.6).
+Analyze is a state change and also requires Origin + CSRF. Ownership is
+resolved before any Insight row is written or any provider call is made.
+"""
 
 from __future__ import annotations
 
@@ -6,9 +11,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_document_analysis_service
+from app.auth.dependencies import get_current_user, require_csrf_user
 from app.ai.services.analysis_service import DocumentAnalysisService
 from app.database import get_db
-from app.models import Insight
+from app.models import Insight, User
 from app.schemas.insights import (
     InsightDetailResponse,
     InsightHistoryItem,
@@ -72,11 +78,14 @@ def _history_item(insight: Insight) -> InsightHistoryItem:
 def analyze_document_endpoint(
     document_id: int,
     db: Session = Depends(get_db),
+    user: User = Depends(require_csrf_user),
     analysis_service: DocumentAnalysisService = Depends(get_document_analysis_service),
 ):
     """Explicitly analyse a ready document. Each call appends a new Insight."""
     try:
-        insight = run_document_analysis(db, document_id, analysis_service)
+        insight = run_document_analysis(
+            db, document_id, analysis_service, owner_id=user.id
+        )
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Document not found") from exc
     except DocumentNotAnalysableError as exc:
@@ -90,14 +99,14 @@ def analyze_document_endpoint(
             },
         ) from exc
     except AnalysisExecutionError as exc:
-        raise HTTPException(
-            status_code=exc.status_code,
-            detail={
-                "message": str(exc),
-                "insight_id": exc.insight.id,
-                "analysis_status": exc.insight.analysis_status,
-            },
-        ) from exc
+        detail = {
+            "message": str(exc),
+            "insight_id": exc.insight.id,
+            "analysis_status": exc.insight.analysis_status,
+        }
+        if exc.code:
+            detail["code"] = exc.code
+        raise HTTPException(status_code=exc.status_code, detail=detail) from exc
     return _detail_response(insight)
 
 
@@ -108,10 +117,11 @@ def analyze_document_endpoint(
 def list_document_insights(
     document_id: int,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Return analysis-engine history newest-first. Excludes legacy pipeline rows."""
     try:
-        items = list_analysis_history(db, document_id)
+        items = list_analysis_history(db, document_id, owner_id=user.id)
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Document not found") from exc
     return InsightHistoryResponse(
@@ -127,10 +137,11 @@ def list_document_insights(
 def get_latest_document_insight(
     document_id: int,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Return the latest successful analysis by completed_at, then id."""
     try:
-        insight = get_latest_completed_analysis(db, document_id)
+        insight = get_latest_completed_analysis(db, document_id, owner_id=user.id)
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Document not found") from exc
     if insight is None:
@@ -149,9 +160,10 @@ def get_document_insight(
     document_id: int,
     insight_id: int,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     try:
-        insight = get_analysis_insight(db, document_id, insight_id)
+        insight = get_analysis_insight(db, document_id, insight_id, owner_id=user.id)
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Document not found") from exc
     except InsightNotFoundError as exc:

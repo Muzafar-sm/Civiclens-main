@@ -49,6 +49,7 @@ class DocumentAnalysisService:
             raise AnalysisConfigurationError("An AnalysisProvider is required.")
         self._provider = provider
         self._settings = settings or get_settings()
+        self._before_provider_call = None
         self._validate_settings()
 
     @property
@@ -90,8 +91,19 @@ class DocumentAnalysisService:
                 "ANALYSIS_CHARS_PER_TOKEN must be greater than 0"
             )
 
-    def analyze_document(self, text: str) -> AnalysisResult:
-        """Run the full analysis pipeline and return a validated result."""
+    def analyze_document(self, text: str, *, before_provider_call=None) -> AnalysisResult:
+        """Run the full analysis pipeline and return a validated result.
+
+        ``before_provider_call`` runs before every paid provider call; if it
+        raises, analysis stops and no further call is made (lease renewal).
+        """
+        self._before_provider_call = before_provider_call
+        try:
+            return self._analyze(text)
+        finally:
+            self._before_provider_call = None
+
+    def _analyze(self, text: str) -> AnalysisResult:
         prepared = prepare_document_text(
             text,
             chars_per_token=self._settings.analysis_chars_per_token,
@@ -119,6 +131,9 @@ class DocumentAnalysisService:
             )
 
     def _call_provider(self, prompt: str) -> AnalysisResult:
+        # Outside the try: its errors (e.g. lease lost) must propagate unchanged.
+        if self._before_provider_call is not None:
+            self._before_provider_call()
         try:
             return self._provider.analyze(AnalysisRequest(text=prompt))
         except ProviderError:
