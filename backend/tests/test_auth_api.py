@@ -84,15 +84,13 @@ def test_login_requires_allowed_origin(client, alice):
     assert response.status_code == 403
 
 
-def test_wildcard_cors_entry_is_never_trusted(client, alice, monkeypatch):
-    from app.core.config import get_settings
+def test_wildcard_cors_entry_is_rejected_at_startup():
+    from pydantic import ValidationError
 
-    monkeypatch.setenv("CORS_ORIGINS", "*")
-    get_settings.cache_clear()
-    try:
-        assert _login(client, headers={"Origin": "https://evil.example"}).status_code == 403
-    finally:
-        get_settings.cache_clear()
+    from app.core.config import Settings
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, cors_origins="*")
 
 
 def test_login_requires_json_content_type(client, alice):

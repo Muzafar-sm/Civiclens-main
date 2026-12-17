@@ -46,16 +46,11 @@ npm run build
 
 `npx tsc --noEmit` passes.
 
-`npm run build` compiles, then fails while collecting page data for `/api/documents/upload`:
+`npm run build` succeeds without `HUGGINGFACE_API_KEY`. The Next.js Hugging Face upload route that needed it was removed in Phase 1D.6; `/analyze` calls the FastAPI process directly.
 
-```text
-Error: HUGGINGFACE_API_KEY is not set in environment variables
-Error: Failed to collect page data for /api/documents/upload
-```
+If `tsc --noEmit` reports a missing `.next/types/app/api/documents/upload/route.ts`, those are stale generated types from an older build. Run `npm run build` once to regenerate them.
 
-Cause: `frontend/src/lib/ai.ts` throws at import time when `HUGGINGFACE_API_KEY` is missing, and `frontend/src/app/api/documents/upload/route.ts` imports that module. Next.js loads the route while building. Do not invent a key to hide this. `/analyze` does not use this route; it calls the FastAPI process directly.
-
-The build also warns that `experimental.serverActions: true` in `frontend/next.config.js` is invalid on Next.js 14.1.0. That warning is not the build failure.
+The build also warns that `experimental.serverActions: true` in `frontend/next.config.js` is invalid on Next.js 14.1.0. It does not fail the build.
 
 ## What the tests mock
 

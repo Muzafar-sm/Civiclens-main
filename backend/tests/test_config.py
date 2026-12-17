@@ -65,7 +65,7 @@ def test_default_configuration(clean_env):
     assert settings.api_host == "0.0.0.0"
     assert settings.api_port == 8000
     assert settings.database_url is None
-    assert settings.cors_origin_list == ["*"]
+    assert settings.cors_origin_list == ["http://localhost:3000"]
     assert settings.log_level == "INFO"
     assert settings.document_storage_dir.endswith(
         str(Path(".data") / "documents")
@@ -128,7 +128,7 @@ def test_environment_overrides(clean_env, monkeypatch):
     monkeypatch.setenv("API_HOST", "127.0.0.1")
     monkeypatch.setenv("PORT", "9001")
     monkeypatch.setenv("DATABASE_URL", _UNIT_DATABASE_URL)
-    monkeypatch.setenv("CORS_ORIGINS", "http://localhost:3000, https://example.test")
+    monkeypatch.setenv("CORS_ORIGINS", "https://app.example.test, https://example.test/")
     monkeypatch.setenv("LOG_LEVEL", "debug")
     monkeypatch.setenv("DOCUMENT_STORAGE_DIR", "/data/documents")
     monkeypatch.setenv("MAX_UPLOAD_BYTES", "10485760")
@@ -143,7 +143,7 @@ def test_environment_overrides(clean_env, monkeypatch):
     assert settings.api_host == "127.0.0.1"
     assert settings.api_port == 9001
     assert settings.database_url == _UNIT_DATABASE_URL
-    assert settings.cors_origin_list == ["http://localhost:3000", "https://example.test"]
+    assert settings.cors_origin_list == ["https://app.example.test", "https://example.test"]
     assert settings.log_level == "DEBUG"
     assert settings.document_storage_dir == "/data/documents"
     assert settings.max_upload_bytes == 10485760
@@ -168,6 +168,14 @@ def test_postgresql_psycopg_scheme_is_valid(clean_env):
         ("api_port", 70000),
         ("log_level", "verbose"),
         ("cors_origins", " , "),
+        ("cors_origins", "*"),
+        ("cors_origins", "http://localhost:3000,*"),
+        ("cors_origins", "https://*.example.test"),
+        ("cors_origins", "localhost:3000"),
+        ("cors_origins", "ftp://example.test"),
+        ("cors_origins", "https://example.test/app"),
+        ("cors_origins", "https://example.test?x=1"),
+        ("cors_origins", "https://user:pw@example.test"),
         ("app_name", "  "),
         ("api_host", ""),
         ("document_storage_dir", "  "),
@@ -294,13 +302,14 @@ def test_session_defaults_are_conservative(clean_env):
 
 def test_production_requires_secure_session_cookie(clean_env):
     with pytest.raises(ValidationError, match="SESSION_COOKIE_SECURE must be true"):
-        Settings(_env_file=None, environment="production")
+        Settings(_env_file=None, environment="production", cors_origins="https://a.test")
 
     settings = Settings(
         _env_file=None,
         environment="production",
         session_cookie_secure=True,
         session_cookie_name="__Host-civiclens_session",
+        cors_origins="https://app.example.test",
     )
     assert settings.session_cookie_name == "__Host-civiclens_session"
 
@@ -319,3 +328,25 @@ def test_lockout_cannot_exceed_maximum(clean_env):
     with pytest.raises(ValidationError, match="LOGIN_LOCKOUT_MINUTES"):
         Settings(_env_file=None, login_lockout_minutes=90, login_max_lockout_minutes=60)
 
+
+def test_cors_origins_are_normalised(clean_env):
+    settings = Settings(_env_file=None, cors_origins=" HTTP://LocalHost:3000/ ,https://a.test:8443")
+    assert settings.cors_origin_list == ["http://localhost:3000", "https://a.test:8443"]
+
+
+def test_production_requires_explicit_https_cors_origins(clean_env):
+    with pytest.raises(ValidationError, match="CORS_ORIGINS must be set explicitly"):
+        Settings(_env_file=None, environment="production", session_cookie_secure=True)
+    with pytest.raises(ValidationError, match="must use https://"):
+        Settings(
+            _env_file=None,
+            environment="production",
+            session_cookie_secure=True,
+            cors_origins="https://a.test,http://localhost:3000",
+        )
+
+
+def test_dev_default_is_explicit_localhost_not_wildcard(clean_env):
+    for environment in ("development", "test"):
+        settings = Settings(_env_file=None, environment=environment)
+        assert settings.cors_origin_list == ["http://localhost:3000"]

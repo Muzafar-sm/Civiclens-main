@@ -10,8 +10,8 @@ without parsing messages:
 * 415 ``json_required``       login body not sent as application/json
 * 429 ``login_throttled``     too many failed logins
 
-Origin allow-list: explicit entries of ``CORS_ORIGINS`` only. A ``*`` entry
-is never trusted for state-changing requests.
+Origin allow-list: the exact origins in ``CORS_ORIGINS`` (wildcards are
+rejected at startup by ``Settings``).
 """
 
 from __future__ import annotations
@@ -57,9 +57,8 @@ def get_auth_settings() -> Settings:
 
 
 def trusted_origins(settings: Settings) -> frozenset[str]:
-    return frozenset(
-        origin.rstrip("/") for origin in settings.cors_origin_list if origin != "*"
-    )
+    # Settings already rejects "*" and normalises to scheme://host[:port].
+    return frozenset(settings.cors_origin_list)
 
 
 def client_ip(request: Request, settings: Settings) -> str | None:

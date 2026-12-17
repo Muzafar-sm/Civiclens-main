@@ -9,6 +9,7 @@ raises when a connection is actually requested, instead of guessing a host.
 """
 
 from functools import lru_cache
+from urllib.parse import urlsplit
 from pathlib import Path
 from typing import Literal
 
@@ -35,6 +36,8 @@ _DEFAULT_ANALYSIS_CHARS_PER_TOKEN = 4.0
 # Server-side sessions (Phase 1D.6). Cookie value is an opaque random token.
 _DEFAULT_SESSION_COOKIE_NAME = "civiclens_session"
 _HOST_COOKIE_PREFIX = "__Host-"
+# Explicit local frontend origin. Used only outside production when CORS_ORIGINS is unset.
+_DEV_CORS_ORIGINS = "http://localhost:3000"
 _DEFAULT_SESSION_IDLE_MINUTES = 120
 _DEFAULT_SESSION_ABSOLUTE_HOURS = 12
 # Login brute-force throttling.
@@ -43,6 +46,25 @@ _DEFAULT_LOGIN_IP_MAX_FAILURES = 30
 _DEFAULT_LOGIN_WINDOW_MINUTES = 15
 _DEFAULT_LOGIN_LOCKOUT_MINUTES = 15
 _DEFAULT_LOGIN_MAX_LOCKOUT_MINUTES = 60
+
+
+def _normalize_origin(raw: str) -> str:
+    """Return ``scheme://host[:port]`` or raise. Never accepts wildcards or paths."""
+    text = raw.strip().rstrip("/").lower()
+    if "*" in text:
+        raise ValueError("CORS_ORIGINS must not contain wildcards")
+    parts = urlsplit(text)
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.username
+        or parts.password
+        or parts.path
+        or parts.query
+        or parts.fragment
+    ):
+        raise ValueError(f"CORS_ORIGINS entry {raw.strip()!r} must be scheme://host[:port]")
+    return f"{parts.scheme}://{parts.netloc}"
 
 
 class Settings(BaseSettings):
@@ -62,7 +84,8 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = Field(default=8000, validation_alias="PORT")
     database_url: str | None = None
-    cors_origins: str = "*"
+    # Comma-separated exact browser origins. "*" is rejected. Required in production.
+    cors_origins: str | None = None
     log_level: str = "INFO"
     # Local default is repo/.data/documents. Compose sets /data/documents.
     document_storage_dir: str = str(_DEFAULT_DOCUMENT_STORAGE_DIR)
@@ -125,10 +148,13 @@ class Settings(BaseSettings):
 
     @field_validator("cors_origins")
     @classmethod
-    def origins_not_empty(cls, value: str) -> str:
-        if not [item for item in value.split(",") if item.strip()]:
+    def origins_explicit(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        origins = [_normalize_origin(item) for item in value.split(",") if item.strip()]
+        if not origins:
             raise ValueError("CORS_ORIGINS must include at least one origin")
-        return value
+        return ",".join(origins)
 
     @field_validator("log_level")
     @classmethod
@@ -264,6 +290,14 @@ class Settings(BaseSettings):
             raise ValueError(
                 "A __Host- session cookie requires SESSION_COOKIE_SECURE=true"
             )
+        if self.cors_origins is None:
+            if self.environment == "production":
+                raise ValueError("CORS_ORIGINS must be set explicitly when ENVIRONMENT=production")
+            self.cors_origins = _DEV_CORS_ORIGINS
+        if self.environment == "production" and any(
+            not origin.startswith("https://") for origin in self.cors_origin_list
+        ):
+            raise ValueError("CORS_ORIGINS must use https:// when ENVIRONMENT=production")
         if self.environment == "production" and not self.session_cookie_secure:
             raise ValueError(
                 "SESSION_COOKIE_SECURE must be true when ENVIRONMENT=production"
@@ -272,7 +306,7 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
-        return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
+        return [item for item in (self.cors_origins or "").split(",") if item]
 
 
 @lru_cache

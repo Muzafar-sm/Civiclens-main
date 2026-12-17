@@ -11,7 +11,8 @@ services:
       - ./frontend:/app
       - /app/node_modules
     environment:
-      - NEXT_PUBLIC_API_URL=http://backend:8000
+      # Read by the browser, so it must be a host the browser can reach.
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
     depends_on:
       - backend
 
