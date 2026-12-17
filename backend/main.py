@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.ai.models import ai_models
-from app.api import analysis, document
+from app.api import analysis, auth, document
 from app.core.config import get_settings
 
 settings = get_settings()
@@ -44,6 +44,7 @@ async def not_found_exception_handler(request, exc):
     )
 
 # Include routers
+app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(document.router, prefix="/api/documents", tags=["documents"])
 app.include_router(analysis.router, prefix="/api/documents", tags=["analysis"])
 
