@@ -22,3 +22,6 @@ out/
 
 # Docker
 *.log
+
+# Production secrets
+deploy/production.env
