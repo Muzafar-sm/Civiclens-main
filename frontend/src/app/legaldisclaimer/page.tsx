@@ -51,7 +51,7 @@ const LegalDisclaimerPage: React.FC = () => {
             <section>
               <h2 className="text-2xl font-semibold text-gray-800 mb-4">6. Contact Information</h2>
               <p className="text-gray-600 leading-relaxed">
-                For any questions regarding this disclaimer, please contact us at legal@civiclens.com.
+                For any questions regarding this disclaimer, please contact the administrator who created your account.
               </p>
             </section>
           </div>

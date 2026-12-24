@@ -202,4 +202,24 @@ def test_cli_stats(client, queued, cli):  # noqa: F811
     provider.input_tokens = 40
     work(provider)
     out = cli(["analyses", "stats"])[1]
-    assert "queued\t0" in out and "completed_24h\t1" in out and "input_tokens_24h\t40" in out
+    assert "queued\t0" in out and "succeeded_24h\t1" in out and "failed_24h\t0" in out and "input_tokens_24h\t40" in out
+
+
+def test_cli_stats_count_questions(db_session, test_user, cli):  # noqa: F811
+    from datetime import timedelta
+
+    from app.models import Question
+    from app.models.types import utcnow
+
+    now = utcnow()
+    done = {"answered": now, "insufficient": now, "failed": now}
+    for status, completed in ({"queued": None} | done).items():
+        db_session.add(Question(owner_id=test_user.id, text="q", status=status,
+                                created_at=now - timedelta(seconds=90), completed_at=completed))
+    old = now - timedelta(days=2)
+    db_session.add(Question(owner_id=test_user.id, text="q", status="failed", created_at=old,
+                            completed_at=old))
+    db_session.commit()
+    out = dict(line.split("\t") for line in cli(["analyses", "stats"])[1].splitlines())
+    assert out["questions_queued"] == "1" and 90 <= int(out["questions_oldest_queued_seconds"]) < 120
+    assert (out["questions_succeeded_24h"], out["questions_failed_24h"]) == ("2", "1")

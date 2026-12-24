@@ -80,7 +80,7 @@ const AccessibilityPage: React.FC = () => {
             <section>
               <h2 className="text-2xl font-semibold text-gray-800 mb-4">Contact Us</h2>
               <p className="text-gray-600 leading-relaxed">
-                If you encounter any accessibility barriers or have suggestions for improvement, please contact our accessibility team at accessibility@civiclens.com or call us at +1 (555) 123-4567.
+                If you encounter any accessibility barriers or have suggestions for improvement, please contact the administrator who created your account or call us at +1 (555) 123-4567.
               </p>
             </section>
           </div>
