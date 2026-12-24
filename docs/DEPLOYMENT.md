@@ -1,6 +1,6 @@
 # Deployment
 
-One Linux server with Docker, about 4 GB of memory, ports 80 and 443 open, and a domain pointing to it. **This setup has been validated as configuration but not yet run on a real server.**
+One Linux server with Docker, about 4 GB of memory, ports 80 and 443 open, and a domain pointing to it. The setup has been tested on one computer with Docker, including crashes, backup and restore, but **not yet on a public server** with a real domain and certificate.
 
 ## First installation
 
@@ -32,7 +32,7 @@ docker compose -f docker-compose.prod.yml --env-file deploy/production.env exec 
   python -m app.cli documents index
 ```
 
-To roll back, check out the previous version and rebuild. If the update included a migration, restore the backup instead of downgrading.
+To roll back, check out the previous version and rebuild. If the update included a migration, also restore the backup made before it, instead of downgrading. The restore replaces the whole database, so an older backup works.
 
 ## Environment variables
 

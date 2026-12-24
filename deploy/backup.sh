@@ -11,6 +11,7 @@ mkdir -p "$target"
 # Database first: a file uploaded in between is then only an unused extra.
 $compose exec -T postgres pg_dump -U civiclens -Fc civiclens > "$target/database.dump"
 $compose exec -T backend tar -C /data/documents -cf - . > "$target/documents.tar"
-# Fails here, not on the day of a restore, if the dump cannot be read.
-$compose exec -T postgres pg_restore --list < "$target/database.dump" > /dev/null
+# Fails here, not on the day of a restore, if a file cannot be read to its end.
+$compose exec -T postgres pg_restore -f /dev/null < "$target/database.dump"
+tar -tf - < "$target/documents.tar" > /dev/null
 echo "$target"
