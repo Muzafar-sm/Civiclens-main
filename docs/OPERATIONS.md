@@ -20,6 +20,7 @@ alias civic-cli='civic exec backend python -m app.cli'
 |---|---|
 | Jobs stay queued | `civic ps` and `civic logs worker`. Restart with `civic restart worker`; jobs are safe. |
 | Job stuck in processing | A worker recovers it when its lease expires (5 minutes). By hand: `civic-cli analyses recover-stale --dry-run`, then without the flag. |
+| Questions stay queued | `civic logs answerer`, then `civic restart answerer`. |
 | Every analysis fails | Read the error on the analysis. 401 is the API key, 429 with "insufficient_quota" in OpenAI's console is billing. |
 | OpenAI is down | `civic stop worker`. Requests keep queueing. Start it again when the service returns. |
 | Uploads fail with 500 | Check disk space, then `/health/ready` through `civic ps`. |

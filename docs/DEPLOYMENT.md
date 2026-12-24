@@ -46,6 +46,6 @@ Set in `deploy/production.env`:
 | `OPENAI_MODEL`, `OPENAI_REASONING_EFFORT` | A model without a known price also needs `OPENAI_INPUT_PRICE` and `OPENAI_OUTPUT_PRICE` |
 | `ANALYSIS_MAX_COST_USD` | Refuse an analysis whose estimated maximum cost is higher |
 | `ANALYSIS_WORKERS` | Analyses that run at the same time |
-| `ANALYSIS_DAILY_LIMIT_PER_USER` | Cost control |
+| `ANALYSIS_DAILY_LIMIT_PER_USER`, `QUESTIONS_DAILY_LIMIT_PER_USER` | Cost control |
 
 `docker-compose.prod.yml` sets the rest. Every backend setting, with its default, is described in [.env.example](../.env.example). In production the API refuses to start without HTTPS origins and secure cookies.

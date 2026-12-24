@@ -19,9 +19,9 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Any, NoReturn
+from typing import Any, NoReturn, TypeVar
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from app.ai.providers.base import (
     AnalysisProvider,
@@ -35,11 +35,14 @@ from app.ai.providers.base import (
     ProviderTransientError,
 )
 from app.ai.schemas.analysis import AnalysisResult
+from app.ai.schemas.answer import DraftAnswer
 from app.core.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
 _PROVIDER_NAME = "openai"
+
+T = TypeVar("T", bound=BaseModel)
 
 
 class OpenAIAnalysisProvider(AnalysisProvider):
@@ -81,6 +84,12 @@ class OpenAIAnalysisProvider(AnalysisProvider):
         return self._client
 
     def analyze(self, request: AnalysisRequest) -> AnalysisResult:
+        return self._complete(request, AnalysisResult)
+
+    def answer(self, request: AnalysisRequest) -> DraftAnswer:
+        return self._complete(request, DraftAnswer)
+
+    def _complete(self, request: AnalysisRequest, schema: type[T]) -> T:
         text = (request.text or "").strip()
         if not text:
             raise ProviderInvalidResponseError("Analysis input text is empty.")
@@ -108,7 +117,7 @@ class OpenAIAnalysisProvider(AnalysisProvider):
                     },
                     {"role": "user", "content": text},
                 ],
-                response_format=AnalysisResult,
+                response_format=schema,
                 # Counts reasoning tokens too. The older max_tokens is rejected
                 # by some reasoning models.
                 max_completion_tokens=self._settings.analysis_max_output_tokens,
@@ -148,7 +157,7 @@ class OpenAIAnalysisProvider(AnalysisProvider):
 
         message = choice.message
         if getattr(message, "refusal", None):
-            raise ProviderIncompleteResponseError("OpenAI refused to generate analysis.")
+            raise ProviderIncompleteResponseError("OpenAI refused to answer.")
 
         parsed = getattr(message, "parsed", None)
         if parsed is None:
@@ -156,15 +165,15 @@ class OpenAIAnalysisProvider(AnalysisProvider):
                 "OpenAI did not return a parsed structured response."
             )
 
-        if isinstance(parsed, AnalysisResult):
+        if isinstance(parsed, schema):
             return parsed
 
         try:
-            return AnalysisResult.model_validate(parsed)
+            return schema.model_validate(parsed)
         except ValidationError as exc:
             logger.warning("OpenAI structured response failed schema validation")
             raise ProviderInvalidResponseError(
-                "OpenAI response failed analysis schema validation."
+                "OpenAI response failed schema validation."
             ) from exc
 
     def _count_usage(self, completion: Any) -> int:
@@ -225,6 +234,6 @@ class OpenAIAnalysisProvider(AnalysisProvider):
             raise error(f"OpenAI API error (status {exc.status_code}).") from exc
         if isinstance(exc, ValidationError):
             raise ProviderInvalidResponseError(
-                "OpenAI response failed analysis schema validation."
+                "OpenAI response failed schema validation."
             ) from exc
         raise ProviderRequestError("OpenAI request failed.") from exc

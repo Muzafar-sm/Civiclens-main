@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 from app.ai.schemas.analysis import AnalysisResult
+from app.ai.schemas.answer import DraftAnswer
 
 
 class ProviderError(Exception):
@@ -73,3 +74,7 @@ class AnalysisProvider(ABC):
     @abstractmethod
     def analyze(self, request: AnalysisRequest) -> AnalysisResult:
         """Run analysis and return a validated structured result."""
+
+    def answer(self, request: AnalysisRequest) -> DraftAnswer:
+        """Answer a question from passages. The result is not verified yet."""
+        raise NotImplementedError(f"{self.provider_name} cannot answer questions")

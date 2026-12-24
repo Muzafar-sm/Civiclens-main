@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session, defer
 
 from app.auth.audit import record_event
 from app.core.config import get_settings
-from app.models import Document, Insight
+from app.models import Document, Insight, Question, QuestionSource
 from app.models.types import db_now
 from app.services.access import get_owned_document, owned_documents, require_owner_id
 from app.services.extraction import extract_document
@@ -233,7 +233,7 @@ def delete_document(
     owner_id: int,
     storage: LocalStorage | None = None,
 ) -> None:
-    """Permanently delete the document, its analyses and its stored file."""
+    """Permanently delete the document, its analyses, answers quoting it, and its file."""
     document = get_owned_document(session, document_id, owner_id, for_update=True)
     if document is None:
         raise LookupError(document_id)
@@ -261,6 +261,18 @@ def delete_document(
             .where(Insight.document_id == document_id)
             .execution_options(synchronize_session=False)
         ).rowcount
+        # An answer that quotes the document contains its text.
+        answers = session.execute(
+            delete(Question)
+            .where(
+                Question.id.in_(
+                    select(QuestionSource.question_id).where(
+                        QuestionSource.document_id == document_id
+                    )
+                )
+            )
+            .execution_options(synchronize_session=False)
+        ).rowcount
         # The relationship would otherwise try to null out the deleted insights.
         session.execute(
             delete(Document)
@@ -273,7 +285,8 @@ def delete_document(
             action="document.delete",
             target_type="document",
             target_id=document_id,
-            details={"insights_deleted": removed},
+            details={"insights_deleted": removed}
+            | ({"answers_deleted": answers} if answers else {}),
         )
         session.commit()
     except Exception:

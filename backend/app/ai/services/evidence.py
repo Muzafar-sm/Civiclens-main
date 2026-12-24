@@ -162,7 +162,8 @@ def find_evidence(prepared_text: str, quotation: str) -> EvidenceMatch:
 
 
 # Shorter quotations match by accident and support nothing.
-_MIN_FINDING_QUOTE = 12
+MIN_QUOTE_CHARS = 12
+_DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 _MONTHS = (
     "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
@@ -172,7 +173,8 @@ _MONTH_NAME = re.compile(r"\b(" + "|".join(_MONTHS) + r")[a-z]*\b", re.IGNORECAS
 
 def _numbers(text: str) -> set[str]:
     """Numbers without grouping commas or leading zeros: '1,25,000' -> '125000'."""
-    found = (match.replace(",", "") for match in _NUMBER.findall(text))
+    ascii_digits = text.translate(_DEVANAGARI_DIGITS)
+    found = (match.replace(",", "") for match in _NUMBER.findall(ascii_digits))
     return {number.lstrip("0") or "0" for number in found}
 
 
@@ -229,7 +231,7 @@ def filter_supported_findings(
         checks.append(match)
         if (
             match.verified
-            and len(finding.supporting_evidence) >= _MIN_FINDING_QUOTE
+            and len(finding.supporting_evidence) >= MIN_QUOTE_CHARS
             and numbers_supported(f"{finding.title} {finding.description}", prepared_text)
         ):
             kept.append(finding)

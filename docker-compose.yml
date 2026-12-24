@@ -38,7 +38,7 @@ services:
       migrate:
         condition: service_completed_successfully
 
-  worker:
+  worker: &worker
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -54,6 +54,10 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+
+  answerer:
+    <<: *worker
+    command: ["python", "-m", "app.worker", "questions"]
 
   # Explicit one-shot. Creates application tables on a fresh empty database.
   # Does not run on application import. Do not point this at a volume that was

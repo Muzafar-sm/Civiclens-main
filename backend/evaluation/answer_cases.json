@@ -1,0 +1,24 @@
+{
+  "ground_truth_reviewed_by": null,
+  "note": "Questions about the synthetic documents in search_cases.json. A person must check them and put their name above before results count.",
+  "cases": [
+    {"question": "When must the Kalwan road resurfacing be finished?", "sources": ["roads-kalwan"], "expected": [["31 October 2025"]]},
+    {"question": "How much was approved for the bridges in Peth?", "sources": ["roads-peth"], "expected": [["12,75,000", "1275000"]]},
+    {"question": "Which hours will the water be shut off in Ward 6?", "sources": ["water-notice"], "expected": [["09:00"], ["15:00"]]},
+    {"question": "What do household water charges rise to?", "sources": ["water-tariff"], "expected": [["Rs. 11", "11 per"]]},
+    {"question": "How many branch libraries were opened?", "sources": ["library-report"], "expected": [["14"]]},
+    {"question": "What did the auditor find in the libraries?", "sources": ["library-report"], "expected": [["fire safety register"]]},
+    {"question": "What is the minimum age for a licence?", "sources": ["licence-rules"], "expected": [["21"]]},
+    {"question": "What must a headteacher do after food poisoning?", "sources": ["school-meals"], "expected": [["24 hours"]]},
+    {"question": "Who can apply for the drip irrigation subsidy?", "sources": ["farm-subsidy"], "expected": [["two hectares"]]},
+    {"question": "When is an open tender required?", "sources": ["procurement"], "expected": [["5,00,000", "500000"]]},
+    {"question": "How much maternity leave do contract employees get?", "sources": ["leave-policy"], "expected": [["26 weeks", "same"]]},
+    {"question": "What are the completion dates for the Kalwan roads and the Peth bridges?", "sources": ["roads-kalwan", "roads-peth"], "expected": [["31 October 2025"], ["15 January 2026"]]},
+    {"question": "छात्रवृत्ति योजना में प्रति वर्ष कितने रुपये मिलेंगे?", "sources": ["hindi-scholarship"], "expected": [["12,000", "12000", "१२,०००"]]},
+    {"question": "What was approved for growers who need money for watering equipment?", "sources": ["farm-subsidy"], "expected": [["50 percent"]]},
+    {"question": "Who is the mayor of Kalwan?", "sources": [], "expected": []},
+    {"question": "How much did the water pipe repairs in Ward 6 cost?", "sources": [], "expected": []},
+    {"question": "How many employees took maternity leave last year?", "sources": [], "expected": []},
+    {"question": "When will the airport open?", "sources": [], "expected": []}
+  ]
+}

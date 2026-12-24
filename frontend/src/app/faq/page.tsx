@@ -25,7 +25,7 @@ const FAQS = [
   {
     question: 'Is my document sent to a third party?',
     answer:
-      'Only when you run an analysis. The extracted text is then sent to the configured AI provider (OpenAI).',
+      'Only when you run an analysis or ask a question. An analysis sends the extracted text to the configured AI provider (OpenAI). A question sends the passages that match it best. Searching sends nothing.',
   },
   {
     question: 'How do I get an account?',
