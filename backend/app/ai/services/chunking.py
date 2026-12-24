@@ -112,7 +112,9 @@ def chunk_document(
 
         ideal_end = min(start + chunk_size, length)
         if ideal_end < length:
-            end = _find_break(text, start, ideal_end, min_start=start + 1)
+            # Only in the second half: a break near the start gives a tiny chunk,
+            # and the overlap then repeats it one character further each time.
+            end = _find_break(text, start, ideal_end, min_start=start + chunk_size // 2)
             # Hard-split oversized units that have no internal break.
             if end <= start:
                 end = ideal_end
