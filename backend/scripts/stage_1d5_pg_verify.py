@@ -27,12 +27,16 @@ sys.path.insert(0, str(BACKEND))
 
 from pg_cluster import pg_bin_argument, temporary_cluster  # noqa: E402
 
-PREVIOUS = "add_insight_processing_lease"  # head of master before the job queue
+PREVIOUS = "add_insight_job_queue"  # head before keyword search
 INDEXES = {
     "documents": {
         "documents_pkey", "idx_documents_content_hash", "idx_documents_ingested_at",
         "ix_documents_owner_ingested", "ix_documents_storage_key",
-        "uq_documents_owner_content_hash",
+        "uq_documents_id_owner", "uq_documents_owner_content_hash",
+    },
+    "document_chunks": {
+        "document_chunks_pkey", "ix_document_chunks_owner", "ix_document_chunks_tsv",
+        "uq_document_chunks_ordinal",
     },
     "insights": {
         "insights_pkey", "idx_insights_document_id", "idx_insights_document_id_generated_at",

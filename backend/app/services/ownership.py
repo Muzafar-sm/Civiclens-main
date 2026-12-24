@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from app.auth.audit import record_event
 from app.models import Document, User
 from app.models.types import utcnow
+from app.services.indexing import index_document
 
 ASSIGNED = "assigned"
 MISSING = "missing"
@@ -154,6 +155,8 @@ def assign_documents(
                 details={"owner_id": owner.id, "previous_owner_id": None},
                 occurred_at=now,
             )
+            db.refresh(document)
+            index_document(db, document)
             db.flush()
             savepoint.commit()
             report.outcomes.append(AssignmentOutcome(document_id, ASSIGNED))

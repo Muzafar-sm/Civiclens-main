@@ -41,6 +41,7 @@ from app.auth.users import (
 from app.models import Insight, User
 from app.models.types import utcnow
 from app.services.document_analysis import list_stale_insights, recover_expired_insight
+from app.services.indexing import index_pending
 from app.services.ownership import (
     ALREADY_OWNED,
     ASSIGNED,
@@ -313,6 +314,13 @@ def cmd_documents_assign(ctx: CliContext, args: argparse.Namespace) -> int:
     return EXIT_OK if report.all_assigned else EXIT_ERROR
 
 
+def cmd_documents_index(ctx: CliContext, args: argparse.Namespace) -> int:
+    with ctx.session_factory() as db:
+        count = index_pending(db, rebuild_all=args.all)
+    ctx.out(f"Indexed {count} document(s) for search.")
+    return EXIT_OK
+
+
 # --- analyses (stale processing recovery) ---------------------------------
 
 
@@ -458,6 +466,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true")
     add_yes(p)
     p.set_defaults(func=cmd_documents_assign)
+
+    p = documents_cmds.add_parser(
+        "index", help="Make documents searchable that are missing from the index"
+    )
+    p.add_argument("--all", action="store_true", help="Rebuild every document")
+    p.set_defaults(func=cmd_documents_index)
 
     analyses = groups.add_parser("analyses", help="Stale processing analyses")
     analyses_cmds = analyses.add_subparsers(dest="command", required=True)

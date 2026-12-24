@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import analysis, auth, document
+from app.api import analysis, auth, document, search
 from app.core.config import get_settings
 from app.core.logging import RequestLogMiddleware, configure_logging
 from app.services.health import check_dependencies
@@ -50,6 +50,7 @@ async def not_found_exception_handler(request, exc):
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(document.router, prefix="/api/documents", tags=["documents"])
 app.include_router(analysis.router, prefix="/api/documents", tags=["analysis"])
+app.include_router(search.router, prefix="/api/search", tags=["search"])
 
 @app.get("/health")
 async def health_check() -> JSONResponse:

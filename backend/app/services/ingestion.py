@@ -22,6 +22,7 @@ from app.models import Document, Insight
 from app.models.types import db_now
 from app.services.access import get_owned_document, owned_documents, require_owner_id
 from app.services.extraction import extract_document
+from app.services.indexing import index_document
 from app.storage.local import LocalStorage, build_storage_key
 
 logger = logging.getLogger(__name__)
@@ -190,6 +191,8 @@ def ingest_upload(
         document.page_count = extraction.page_count
         document.status = "failed"
         document.error_message = extraction.error_message
+
+    index_document(session, document)
 
     # Original bytes remain in storage for needs_ocr and failed.
     session.commit()

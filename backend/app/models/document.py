@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -53,6 +53,8 @@ class Document(Base):
         Index("ix_documents_storage_key", "storage_key", unique=True),
         Index("ix_documents_owner_ingested", "owner_id", "ingested_at", "id"),
         _OWNER_CONTENT_UNIQUE,
+        # Target of the document_chunks foreign key.
+        UniqueConstraint("id", "owner_id", name="uq_documents_id_owner"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

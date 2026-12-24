@@ -182,6 +182,7 @@ def test_models_share_backend_metadata():
     assert Insight.__table__.metadata is Base.metadata
     assert set(Base.metadata.tables) == {
         "documents",
+        "document_chunks",
         "insights",
         "users",
         "user_sessions",
