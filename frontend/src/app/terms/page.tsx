@@ -30,7 +30,7 @@ const TermsPage: React.FC = () => {
                 <li>Use the materials for any commercial purpose</li>
                 <li>Attempt to decompile or reverse engineer any software contained on CivicLens</li>
                 <li>Remove any copyright or other proprietary notations from the materials</li>
-                <li>Transfer the materials to another person or "mirror" the materials on any other server</li>
+                <li>Transfer the materials to another person or &quot;mirror&quot; the materials on any other server</li>
               </ul>
             </section>
 
@@ -63,7 +63,7 @@ const TermsPage: React.FC = () => {
             <section className="mb-8">
               <h2 className="text-2xl font-semibold text-gray-800 mb-4">6. Disclaimer</h2>
               <p className="text-gray-600 leading-relaxed">
-                The materials on CivicLens are provided on an 'as is' basis. CivicLens makes no warranties, expressed or implied, and hereby disclaims and negates all other warranties including, without limitation, implied warranties or conditions of merchantability, fitness for a particular purpose, or non-infringement of intellectual property or other violation of rights.
+                The materials on CivicLens are provided on an &apos;as is&apos; basis. CivicLens makes no warranties, expressed or implied, and hereby disclaims and negates all other warranties including, without limitation, implied warranties or conditions of merchantability, fitness for a particular purpose, or non-infringement of intellectual property or other violation of rights.
               </p>
             </section>
 
@@ -77,7 +77,7 @@ const TermsPage: React.FC = () => {
             <section>
               <h2 className="text-2xl font-semibold text-gray-800 mb-4">8. Changes to Terms</h2>
               <p className="text-gray-600 leading-relaxed">
-                We reserve the right to modify or replace these Terms at any time. If a revision is material, we will provide at least 30 days' notice prior to any new terms taking effect.
+                We reserve the right to modify or replace these Terms at any time. If a revision is material, we will provide at least 30 days&apos; notice prior to any new terms taking effect.
               </p>
             </section>
           </div>

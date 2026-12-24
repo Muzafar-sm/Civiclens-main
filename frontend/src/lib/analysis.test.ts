@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   canAnalyseDocument,
   hasActiveProcessing,
-  isLikelyNetworkError,
+  isActive,
+  progressText,
   messageForAnalysisError,
   parseAnalysisResultPayload,
   whyCannotAnalyse,
@@ -166,7 +167,23 @@ describe("messageForAnalysisError", () => {
 
   it("detects network interruptions", () => {
     const err = new TypeError("Failed to fetch");
-    expect(isLikelyNetworkError(err)).toBe(true);
-    expect(messageForAnalysisError(err)).toMatch(/interrupted/i);
+    expect(messageForAnalysisError(err)).toMatch(/keeps running/);
+  });
+});
+
+describe("job progress", () => {
+  const item = (analysis_status: string, extra = {}) =>
+    ({ analysis_status, ...extra }) as InsightHistoryItem;
+
+  it("treats queued and processing as active", () => {
+    expect(["queued", "processing"].every((s) => isActive(item(s)))).toBe(true);
+    expect(["completed", "failed", "cancelled"].some((s) => isActive(item(s)))).toBe(false);
+  });
+
+  it("describes progress", () => {
+    expect(progressText(item("queued"))).toMatch(/waiting/i);
+    expect(progressText(item("processing", { progress_done: 2, progress_total: 5 }))).toBe(
+      "2 of 5 steps finished."
+    );
   });
 });

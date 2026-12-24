@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   analyzeDocument,
+  cancelAnalysis,
   formatTimestamp,
   getDocumentInsight,
   getLatestDocumentInsight,
@@ -12,9 +13,9 @@ import {
   analysisStatusBadgeClass,
   analysisStatusLabel,
   canAnalyseDocument,
-  hasActiveProcessing,
-  isLikelyNetworkError,
+  isActive,
   messageForAnalysisError,
+  progressText,
   resultFromInsight,
   whyCannotAnalyse,
 } from '@/lib/analysis';
@@ -25,9 +26,10 @@ import type {
 } from '@/types/analysis';
 import { ApiError } from '@/types/documents';
 
+const POLL_MS = 3000;
+
 interface DocumentAnalysisPanelProps {
   documentId: number;
-  filename: string;
   documentStatus: string;
   hasExtractedText: boolean;
 }
@@ -155,7 +157,6 @@ function AnalysisResultsView({ result }: { result: AnalysisResultPayload }) {
 
 export default function DocumentAnalysisPanel({
   documentId,
-  filename,
   documentStatus,
   hasExtractedText,
 }: DocumentAnalysisPanelProps) {
@@ -168,7 +169,7 @@ export default function DocumentAnalysisPanel({
   const [detailLoading, setDetailLoading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [panelError, setPanelError] = useState<string | null>(null);
-  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
 
   const refreshHistory = useCallback(async (): Promise<InsightHistoryItem[]> => {
     const response = await listDocumentInsights(documentId);
@@ -230,7 +231,6 @@ export default function DocumentAnalysisPanel({
     history,
     requestInFlight: analyzing,
   });
-  const processingActive = hasActiveProcessing(history, analyzing);
 
   const displayedResult = useMemo(
     () => resultFromInsight(selectedDetail),
@@ -239,7 +239,6 @@ export default function DocumentAnalysisPanel({
 
   const selectHistoryItem = async (item: InsightHistoryItem) => {
     setSelectedId(item.id);
-    setActionMessage(null);
     setPanelError(null);
     if (item.analysis_status !== 'completed') {
       setSelectedDetail({
@@ -259,60 +258,65 @@ export default function DocumentAnalysisPanel({
     }
   };
 
+  const activeItem = history.find(isActive);
+  const activeId = activeItem?.id;
+
+  useEffect(() => {
+    if (activeId === undefined) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const detail = await getDocumentInsight(documentId, activeId);
+        if (stopped) return;
+        setPanelError(null);
+        setHistory((items) =>
+          items.map((item) => (item.id === detail.id ? { ...item, ...detail } : item))
+        );
+        setSelectedDetail((current) => (current?.id === detail.id ? detail : current));
+        if (!isActive(detail)) return;
+      } catch (err) {
+        if (stopped) return;
+        setPanelError(messageForAnalysisError(err));
+      }
+      timer = setTimeout(() => void poll(), POLL_MS);
+    };
+    timer = setTimeout(() => void poll(), POLL_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [activeId, documentId]);
+
   const handleAnalyse = async () => {
-    if (!eligible || analyzing) return;
+    if (!eligible) return;
     setAnalyzing(true);
     setPanelError(null);
-    setActionMessage(
-      `Analysing “${filename}”. This may take some time for longer documents.`
-    );
     try {
-      const detail = await analyzeDocument(documentId);
-      await refreshHistory();
-      setSelectedId(detail.id);
-      setSelectedDetail(detail);
-      setActionMessage('Analysis completed.');
+      const queued = await analyzeDocument(documentId);
+      setHistory((items) => [queued, ...items]);
+      setSelectedId(queued.id);
+      setSelectedDetail(queued);
     } catch (err) {
-      const message = messageForAnalysisError(err);
-      setPanelError(message);
-      setActionMessage(null);
-      try {
-        const items = await refreshHistory();
-        if (isLikelyNetworkError(err)) {
-          setActionMessage(
-            'Connection interrupted. History was refreshed from the server.'
-          );
-        }
-        const processing = items.find(
-          (item) => item.analysis_status === 'processing'
-        );
-        if (processing) {
-          setSelectedId(processing.id);
-          setSelectedDetail({ ...processing, result_json: null });
-        } else {
-          const failed =
-            err instanceof ApiError &&
-            err.detail &&
-            typeof err.detail === 'object' &&
-            'insight_id' in err.detail &&
-            typeof (err.detail as { insight_id?: unknown }).insight_id ===
-              'number'
-              ? items.find(
-                  (item) =>
-                    item.id ===
-                    (err.detail as { insight_id: number }).insight_id
-                )
-              : items.find((item) => item.analysis_status === 'failed');
-          if (failed) {
-            setSelectedId(failed.id);
-            setSelectedDetail({ ...failed, result_json: null });
-          }
-        }
-      } catch {
-        // Keep the primary analysis error visible.
-      }
+      setPanelError(messageForAnalysisError(err));
+      // For example 409: another tab already queued this document.
+      await refreshHistory().catch(() => undefined);
     } finally {
       setAnalyzing(false);
+    }
+  };
+
+  const handleCancel = async (insightId: number) => {
+    setCancelling(true);
+    try {
+      const detail = await cancelAnalysis(documentId, insightId);
+      setSelectedId(detail.id);
+      setSelectedDetail(detail);
+      await refreshHistory();
+    } catch (err) {
+      setPanelError(messageForAnalysisError(err));
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -336,34 +340,33 @@ export default function DocumentAnalysisPanel({
         >
           {analyzing
             ? 'Analysing…'
-            : history.some((item) => item.analysis_status !== 'processing')
+            : history.some((item) => !isActive(item))
               ? 'Re-analyse document'
               : 'Analyse document'}
         </button>
       </div>
 
-      {blockedReason && !analyzing && (
+      {blockedReason && !analyzing && !activeItem && (
         <p className="text-sm text-gray-600">{blockedReason}</p>
       )}
 
-      {(analyzing || processingActive) && (
-        <div
-          className="rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900"
-          role="status"
-          aria-live="polite"
-        >
-          <p className="font-medium">Analysis in progress</p>
-          <p className="mt-1">
-            Document: {filename}. Please wait — longer documents can take several
-            minutes. Do not start another analysis until this one finishes.
-          </p>
+      {activeItem && (
+        <div className="flex items-center justify-between gap-4 rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+          <div role="status">
+            <p className="font-medium">Analysis in progress</p>
+            <p className="mt-1">
+              {progressText(activeItem)} You can leave this page; it keeps running.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleCancel(activeItem.id)}
+            disabled={cancelling}
+            className="shrink-0 rounded-md border border-blue-300 bg-white px-3 py-1.5 font-medium hover:bg-blue-100 disabled:opacity-50"
+          >
+            {cancelling ? 'Cancelling…' : 'Cancel'}
+          </button>
         </div>
-      )}
-
-      {actionMessage && !panelError && (
-        <p className="text-sm text-gray-700" role="status">
-          {actionMessage}
-        </p>
       )}
 
       {panelError && (
@@ -444,11 +447,13 @@ export default function DocumentAnalysisPanel({
             Select an analysis from history, or run Analyse document.
           </p>
         )}
-        {!detailLoading && selectedDetail?.analysis_status === 'processing' && (
+        {!detailLoading && selectedDetail && isActive(selectedDetail) && (
           <p className="text-sm text-blue-800">
-            This analysis is still processing. Refresh the page later or wait
-            for the current request to finish.
+            The result appears here when the analysis finishes.
           </p>
+        )}
+        {!detailLoading && selectedDetail?.analysis_status === 'cancelled' && (
+          <p className="text-sm text-gray-600">This analysis was cancelled.</p>
         )}
         {!detailLoading && selectedDetail?.analysis_status === 'failed' && (
           <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">

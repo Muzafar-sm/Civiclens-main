@@ -15,7 +15,7 @@ const AboutPage: React.FC = () => {
             <section className="mb-8">
               <h2 className="text-2xl font-semibold text-gray-800 mb-4">Our Mission</h2>
               <p className="text-gray-600 leading-relaxed">
-                CivicLens is dedicated to making civic policy analysis more accessible and understandable through the power of artificial intelligence. We believe that an informed citizenry is essential for a healthy democracy, and we're committed to providing tools that help citizens better understand and engage with policy decisions that affect their lives.
+                CivicLens is dedicated to making civic policy analysis more accessible and understandable through the power of artificial intelligence. We believe that an informed citizenry is essential for a healthy democracy, and we&apos;re committed to providing tools that help citizens better understand and engage with policy decisions that affect their lives.
               </p>
             </section>
 

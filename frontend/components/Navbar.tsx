@@ -1,8 +1,29 @@
+'use client';
+
+import { useState } from 'react';
 import Link from 'next/link';
-import Button from './Button';
-import { Upload } from 'lucide-react';
+import { useAuth } from '@/components/AuthProvider';
+
+const linkClass = 'text-gray-200 hover:text-white px-3 py-2 font-medium';
 
 export default function Navbar() {
+  const { status, user, signOut } = useAuth();
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+
+  const handleSignOut = async () => {
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      await signOut();
+    } catch {
+      // The server session is still valid, so do not pretend it ended.
+      setSignOutError('Could not sign out. Check your connection and try again.');
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
   return (
 <nav className="bg-black text-white p-4 shadow-md">
   <div className="container mx-auto flex justify-between items-center">
@@ -19,20 +40,25 @@ export default function Navbar() {
         <h1 className="text-3xl font-bold cursor-pointer ml-2">CivicLens</h1>
       </Link>
     </div>
-    <div className="flex space-x-4">
-      <Link href="/dashboard" className="text-gray-200 dark:text-gray-400 hover:text-primary-700 dark:hover:text-primary-400 px-3 py-2 text-m font-medium">Dashboard</Link>
-      <Link href="/analyze" className="text-gray-200 dark:text-gray-400 hover:text-primary-700 dark:hover:text-primary-400 px-3 py-2 text-m font-medium">Analyze</Link>
-      <Link href="/sentiment" className="text-gray-200 dark:text-gray-400 hover:text-primary-700 dark:hover:text-primary-400 px-3 py-2 text-m font-medium">Sentiment</Link>
-      <div className="hidden md:flex items-center space-x-2">
-              <Link href="/analyze">
-                <Button variant="outline" size="sm" icon={<Upload className="h-4 w-4" />}>
-                  Upload
-                </Button>
-              </Link>
-              </div>
-          
+    <div className="flex flex-wrap items-center gap-x-4">
+      {status === 'authenticated' ? (
+        <>
+          <Link href="/dashboard" className={linkClass}>Dashboard</Link>
+          <Link href="/documents" className={linkClass}>Documents</Link>
+          <Link href="/analyze" className={linkClass}>Upload</Link>
+          <span className="hidden md:inline text-sm text-gray-400 max-w-[14rem] truncate">{user?.email}</span>
+          <button type="button" onClick={() => void handleSignOut()} disabled={signingOut} className={linkClass}>
+            {signingOut ? 'Signing out…' : 'Sign out'}
+          </button>
+        </>
+      ) : (
+        <Link href="/login" className={linkClass}>Sign in</Link>
+      )}
     </div>
   </div>
+  {signOutError && (
+    <p role="alert" className="container mx-auto pt-2 text-sm text-red-300">{signOutError}</p>
+  )}
 </nav>
 
   );
