@@ -9,6 +9,8 @@ graph LR
   API --> Files[(document volume)]
   Worker[Analysis workers] --> PG
   Worker -->|document text| OpenAI
+  Answerer[Question worker] --> PG
+  Answerer -->|matching passages| OpenAI
 ```
 
 One server runs everything through Docker Compose. The API never calls OpenAI and does not hold the key; the workers do.
@@ -84,6 +86,21 @@ Not supported: parts of words, spelling mistakes, synonyms, translation, and tab
 
 Hindi rules need PostgreSQL 14 or newer. `python scripts/search_benchmark.py` measures relevance and speed on synthetic data.
 
+## Questions
+
+`POST /api/questions` stores a question. The question worker (`python -m app.worker questions`) then:
+
+1. finds up to 8 passages in the owner's documents, those with all the question's words first. If there are none, it answers "not enough information" without calling the provider;
+2. sends the question and passages to the provider as data, apart from the instructions;
+3. keeps a statement only if one of its quotations is really in the named passage and the statement's numbers are in its quotations. If none is left, the answer is "not enough information". Removed statements are counted and shown to the user;
+4. stores each quotation with its document, page and exact character range.
+
+A question makes at most one provider call. If the worker dies, the question fails and is not repeated, because the call may have been billed. One user can ask 100 questions in 24 hours.
+
+Deleting a document deletes every answer that quotes it. A question whose document disappears while it is being answered fails without storing any of its text.
+
+The check proves that a quotation exists. It does not prove that the statement follows from it. Retrieval uses keywords, so a question in different words than the document may find nothing.
+
 ## API
 
 All routes need a session except login. Unsafe methods also need an allowed `Origin` and `X-CSRF-Token`. In development the full schema is at `/docs`.
@@ -98,13 +115,15 @@ All routes need a session except login. Unsafe methods also need an allowed `Ori
 | `GET /api/documents/{id}/insights`, `.../latest`, `.../{insight_id}` | History and results |
 | `POST /api/documents/{id}/insights/{insight_id}/cancel` | Cancel |
 | `POST /api/search` | Passages matching `query`, optionally in one `document_id`. POST keeps search terms out of API logs. The page itself is `/search?q=...`, so that searches can be bookmarked. |
+| `POST /api/questions` | Ask (202), then poll |
+| `GET /api/questions`, `GET` or `DELETE /api/questions/{id}` | The 20 most recent questions, one question, delete |
 
-Another user's document always looks like a missing one (404).
+Another user's document or question always looks like a missing one (404).
 
 ## Known limitations
 
 - Search returns at most 50 passages and has no paging. The page shows the best 10. The API does not report where a word matched, so the page highlights only words exactly as typed. A passage reports the heading it begins under, which may not be the heading above the match.
-- No semantic search or question answering. See the [design](PHASE_1E_DESIGN.md).
+- No semantic search: search and questions match words, not meaning. See the [design](PHASE_1E_DESIGN.md).
 - Reports longer than about 150 full pages are refused.
 - `gpt-6-luna` has only been tested against a local stand-in, never through a real call.
 - Jobs run in order, so a few very long reports can keep every worker busy.

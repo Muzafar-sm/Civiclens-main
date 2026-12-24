@@ -21,7 +21,6 @@ from app.schemas.insights import (
 )
 from app.services.document_analysis import (
     AnalysisInProgressError,
-    AnalysisQuotaExceededError,
     DocumentNotAnalysableError,
     DocumentNotFoundError,
     InsightNotFoundError,
@@ -31,6 +30,7 @@ from app.services.document_analysis import (
     list_analysis_history,
     request_analysis,
 )
+from app.services.limits import DailyLimitError
 
 router = APIRouter()
 
@@ -93,7 +93,7 @@ def analyze_document_endpoint(
         raise HTTPException(status_code=404, detail="Document not found") from exc
     except DocumentNotAnalysableError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    except AnalysisQuotaExceededError as exc:
+    except DailyLimitError as exc:
         raise HTTPException(
             status_code=429,
             detail={"code": "analysis_quota_exceeded", "message": str(exc)},

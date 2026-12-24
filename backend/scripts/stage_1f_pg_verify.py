@@ -92,10 +92,11 @@ def verify(url: str) -> None:
     from app.models.types import utcnow
     from app.services.document_analysis import (
         AnalysisInProgressError,
-        AnalysisQuotaExceededError,
         claim_next_insight,
         request_analysis,
     )
+
+    from app.services.limits import DailyLimitError
 
     engine = create_engine(url, pool_size=20)
     Session = sessionmaker(bind=engine)
@@ -143,7 +144,7 @@ def verify(url: str) -> None:
         with Session() as db:
             try:
                 return request_analysis(db, doc_id, owner_id=uid).id
-            except (AnalysisInProgressError, AnalysisQuotaExceededError) as exc:
+            except (AnalysisInProgressError, DailyLimitError) as exc:
                 return type(exc).__name__
 
     pool = ThreadPoolExecutor(12)

@@ -46,6 +46,7 @@ export default function Navbar() {
           <Link href="/dashboard" className={linkClass}>Dashboard</Link>
           <Link href="/documents" className={linkClass}>Documents</Link>
           <Link href="/search" className={linkClass}>Search</Link>
+          <Link href="/ask" className={linkClass}>Ask</Link>
           <Link href="/analyze" className={linkClass}>Upload</Link>
           <span className="hidden md:inline text-sm text-gray-400 max-w-[14rem] truncate">{user?.email}</span>
           <button type="button" onClick={() => void handleSignOut()} disabled={signingOut} className={linkClass}>

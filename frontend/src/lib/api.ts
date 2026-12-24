@@ -8,6 +8,7 @@ import {
   DocumentStatusPayload,
   DuplicateDocumentError,
 } from "@/types/documents";
+import type { Question } from "@/types/questions";
 import type { SearchResponse } from "@/types/search";
 
 const DEFAULT_API_BASE = "http://localhost:8000";
@@ -286,6 +287,43 @@ export async function searchDocuments(
       body: JSON.stringify({ query, limit }),
     },
     "Search failed"
+  );
+}
+
+/** Stores the question and returns at once. Poll getQuestion for the answer. */
+export async function askQuestion(question: string): Promise<Question> {
+  return requestJson<Question>(
+    "/api/questions",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    },
+    "Failed to ask the question"
+  );
+}
+
+export async function getQuestion(id: number): Promise<Question> {
+  return requestJson<Question>(
+    `/api/questions/${id}`,
+    { method: "GET" },
+    "Failed to load the question"
+  );
+}
+
+export async function listQuestions(): Promise<Question[]> {
+  return requestJson<Question[]>(
+    "/api/questions",
+    { method: "GET" },
+    "Failed to load questions"
+  );
+}
+
+export async function deleteQuestion(id: number): Promise<void> {
+  await requestJson<void>(
+    `/api/questions/${id}`,
+    { method: "DELETE" },
+    "Failed to delete the question"
   );
 }
 

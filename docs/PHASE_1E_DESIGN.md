@@ -1,6 +1,6 @@
 # Phase 1E design: retrieval and grounded answers
 
-**Status:** step 1E.1, keyword search, is built; see [ARCHITECTURE.md](ARCHITECTURE.md#keyword-search). Everything about embeddings and answers is still a proposal. Prices were read on 24 December 2026.
+**Status:** keyword search and grounded answers are built; see [ARCHITECTURE.md](ARCHITECTURE.md). Answers use keyword search only. Everything about embeddings is still a proposal, and so is row-level security. Prices were read on 24 December 2026.
 
 ## Recommendation
 

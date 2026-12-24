@@ -11,7 +11,7 @@ $compose up -d --wait postgres
 # Read both files to the end before stopping anything.
 $compose exec -T postgres pg_restore -f /dev/null < "$source/database.dump"
 tar -tf - < "$source/documents.tar" > /dev/null
-$compose stop caddy backend worker
+$compose stop caddy backend worker answerer
 # Everything is replaced, so a backup from before a migration restores too. It is
 # one transaction, committed only if the whole backup was read without an error.
 $compose exec -T postgres bash -o pipefail -c '

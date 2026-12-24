@@ -91,6 +91,48 @@ def _notices(session: Session, query: str, owner_id: int) -> list[str]:
     return notices
 
 
+def _parse(session: Session, query: str) -> tuple[str, str]:
+    """The query as (English, Hindi) tsqueries. Both empty if no word is left."""
+    # NUL cannot be sent to PostgreSQL.
+    query = query.replace("\x00", " ")[:MAX_QUERY_CHARS]
+    return tuple(session.execute(_PARSE, {"query": query}).one())
+
+
+def _run(
+    session: Session, parsed: tuple[str, str], owner_id: int, document_id: int | None, limit: int
+) -> list[Passage]:
+    rows = session.execute(
+        _SEARCH,
+        {"english": parsed[0], "hindi": parsed[1], "owner_id": owner_id,
+         "document_id": document_id, "limit": min(max(limit, 1), MAX_RESULTS)},
+    )
+    return [Passage(*row) for row in rows]
+
+
+def _any_term(parsed: tuple[str, str]) -> tuple[str, str] | None:
+    """The same terms, any of which may match. Exclusions and OR are not loosened."""
+    if set("!|") & set("".join(parsed)):
+        return None
+    return parsed[0].replace(" & ", " | "), parsed[1].replace(" & ", " | ")
+
+
+def passages_for_question(
+    session: Session, question: str, *, owner_id: int, limit: int
+) -> list[Passage]:
+    """Passages with all terms of the question first, then passages with some."""
+    owner_id = require_owner_id(owner_id)
+    parsed = _parse(session, question)
+    if not any(parsed):
+        return []
+    passages = _run(session, parsed, owner_id, None, limit)
+    loose = _any_term(parsed)
+    if loose and len(passages) < limit:
+        seen = {passage.chunk_id for passage in passages}
+        more = _run(session, loose, owner_id, None, limit)
+        passages += [passage for passage in more if passage.chunk_id not in seen]
+    return passages[:limit]
+
+
 def search_passages(
     session: Session,
     query: str,
@@ -102,29 +144,19 @@ def search_passages(
     owner_id = require_owner_id(owner_id)
     if document_id is not None and get_owned_document(session, document_id, owner_id) is None:
         raise SearchDocumentNotFoundError(document_id)
-    # NUL cannot be sent to PostgreSQL.
-    query = query.replace("\x00", " ")[:MAX_QUERY_CHARS]
-    english, hindi = session.execute(_PARSE, {"query": query}).one()
-    if not english and not hindi:
+    parsed = _parse(session, query)
+    if not any(parsed):
         return SearchResult(
             "none", ["Enter at least one specific word. Very common words are ignored."], []
         )
 
-    def run(english_query: str, hindi_query: str) -> list[Passage]:
-        rows = session.execute(
-            _SEARCH,
-            {"english": english_query, "hindi": hindi_query, "owner_id": owner_id,
-             "document_id": document_id, "limit": min(max(limit, 1), MAX_RESULTS)},
-        )
-        return [Passage(*row) for row in rows]
-
     notices = _notices(session, query, owner_id)
-    passages = run(english, hindi)
+    passages = _run(session, parsed, owner_id, document_id, limit)
     match = "all"
-    # A question rarely has all its words in one passage. Exclusions and OR keep
-    # their exact meaning, so those queries are not loosened.
-    if not passages and not set("!|") & set(english + hindi):
-        passages = run(english.replace(" & ", " | "), hindi.replace(" & ", " | "))
+    # A question rarely has all its words in one passage.
+    loose = _any_term(parsed)
+    if not passages and loose:
+        passages = _run(session, loose, owner_id, document_id, limit)
         match = "any"
         if passages:
             notices.insert(0, "No passage contains all your terms. These contain some of them.")

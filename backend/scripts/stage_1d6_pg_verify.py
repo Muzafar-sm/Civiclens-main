@@ -31,7 +31,7 @@ DB = "civiclens_1d6_verify"
 USER = "civiclens_verify"
 URL = f"postgresql://{USER}@127.0.0.1:{PORT}/{DB}"
 PRE = "add_insights_processing_unique"
-HEAD = "add_document_chunks"
+HEAD = "add_questions"
 OWNERSHIP = "add_users_sessions_ownership"
 
 

@@ -90,7 +90,7 @@ describe("session client", () => {
 
 describe("redirects", () => {
   it("protects document pages only", () => {
-    expect(["/documents", "/documents/4", "/analyze", "/dashboard", "/search"].every(isProtectedPath)).toBe(true);
+    expect(["/documents", "/documents/4", "/analyze", "/dashboard", "/search", "/ask"].every(isProtectedPath)).toBe(true);
     expect(["/", "/login", "/faq", "/documentsx"].some(isProtectedPath)).toBe(false);
   });
 

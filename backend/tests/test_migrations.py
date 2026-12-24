@@ -44,7 +44,9 @@ def test_revision_chain_ends_at_users_sessions_ownership():
 
     queue = script.get_revision("add_insight_job_queue")
     chunks = script.get_revision("add_document_chunks")
-    assert script.get_current_head() == "add_document_chunks"
+    questions = script.get_revision("add_questions")
+    assert script.get_current_head() == "add_questions"
+    assert questions.down_revision == "add_document_chunks"
     assert chunks.down_revision == "add_insight_job_queue"
     assert queue.down_revision == "add_insight_processing_lease"
     assert lease is not None
@@ -131,8 +133,9 @@ def test_offline_upgrade_sql_includes_baseline_ingestion_and_insight_analysis():
     # Pre-1D.6 revisions never cascade. 1D.6 adds exactly two FK actions.
     before_ownership = normalized.split("add_users_sessions_ownership")[0]
     assert "ON DELETE" not in before_ownership
-    # Only sessions go with their user, and search passages with their document.
-    assert normalized.count("ON DELETE CASCADE") == 2
+    # Sessions and questions go with their user, search passages and answer sources
+    # with their document, and sources with their question.
+    assert normalized.count("ON DELETE CASCADE") == 5
     assert "REFERENCES users (id) ON DELETE CASCADE" in normalized
     assert "REFERENCES documents (id, owner_id) ON DELETE CASCADE ON UPDATE CASCADE" in normalized
     assert normalized.count("ON DELETE RESTRICT") == 1

@@ -183,6 +183,8 @@ def test_models_share_backend_metadata():
     assert set(Base.metadata.tables) == {
         "documents",
         "document_chunks",
+        "questions",
+        "question_sources",
         "insights",
         "users",
         "user_sessions",

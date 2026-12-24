@@ -30,10 +30,10 @@ import hashlib
 import logging
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -45,9 +45,10 @@ from app.ai.services.planning import plan_analysis
 from app.ai.services.prompts import PROMPT_VERSION
 from app.auth.audit import record_event
 from app.core.config import get_settings
-from app.models import AuditEvent, Document, Insight, User
-from app.models.types import db_now, db_now_plus, utcnow
+from app.models import Document, Insight
+from app.models.types import db_now, db_now_plus
 from app.services.access import get_owned_document
+from app.services.limits import enforce_daily_limit
 
 logger = logging.getLogger(__name__)
 
@@ -100,10 +101,6 @@ class InsightNotFoundError(Exception):
     def __init__(self, insight_id: int) -> None:
         self.insight_id = insight_id
         super().__init__(f"Insight {insight_id} not found")
-
-
-class AnalysisQuotaExceededError(Exception):
-    """The user has reached the daily analysis limit."""
 
 
 class JobReleased(Exception):
@@ -214,7 +211,7 @@ def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _safe_error_message(exc: BaseException) -> str:
+def safe_error_message(exc: BaseException) -> str:
     """The message of our own errors; anything else could quote internals."""
     if isinstance(exc, (ProviderError, AnalysisError)):
         return str(exc)[:500] or exc.__class__.__name__
@@ -340,27 +337,6 @@ def _take_saved_parts(session: Session, document_id: int) -> dict | None:
     return saved
 
 
-def _enforce_daily_limit(session: Session, owner_id: int) -> None:
-    limit = get_settings().analysis_daily_limit_per_user
-    # The row lock makes concurrent requests by one user count each other.
-    session.execute(select(User.id).where(User.id == owner_id).with_for_update())
-    # Audit events, not Insights: deleting a document must not refund the limit.
-    used = session.execute(
-        select(func.count())
-        .select_from(AuditEvent)
-        .where(
-            AuditEvent.occurred_at > utcnow() - timedelta(hours=24),
-            AuditEvent.action == "analysis.request",
-            AuditEvent.actor == f"user:{owner_id}",
-        )
-    ).scalar_one()
-    if used >= limit:
-        session.rollback()
-        raise AnalysisQuotaExceededError(
-            f"You have reached the limit of {limit} analyses in 24 hours."
-        )
-
-
 def request_analysis(session: Session, document_id: int, *, owner_id: int) -> Insight:
     """Queue an analysis of the owner's document. No provider call is made here."""
     document = _require_analysable_document(
@@ -377,7 +353,13 @@ def request_analysis(session: Session, document_id: int, *, owner_id: int) -> In
     ):
         # Queued, a live lease, or a pre-lease row only the CLI may recover.
         raise AnalysisInProgressError(active.id)
-    _enforce_daily_limit(session, owner_id)
+    enforce_daily_limit(
+        session,
+        owner_id,
+        action="analysis.request",
+        limit=get_settings().analysis_daily_limit_per_user,
+        noun="analyses",
+    )
 
     insight = Insight(
         document_id=document_id,
@@ -562,7 +544,7 @@ def execute_insight(
         logger.exception("Document analysis failed insight_id=%s", insight_id)
         values = {
             "analysis_status": ANALYSIS_STATUS_FAILED,
-            "error_message": _safe_error_message(exc)
+            "error_message": safe_error_message(exc)
             + (f" {saved} finished parts are saved. Run it again to continue." if saved else ""),
         }
     _finish(session, insight_id, attempt, provider, values)

@@ -125,6 +125,8 @@ class Settings(BaseSettings):
     openai_output_price: float | None = None
     # Analyses one user may request in 24 hours (cost control).
     analysis_daily_limit_per_user: int = 50
+    # Questions one user may ask in 24 hours. Each makes at most one provider call.
+    questions_daily_limit_per_user: int = 100
     # Document analysis engine (Phase 1D.2). Used by app.ai.services.
     analysis_chunk_size: int = _DEFAULT_ANALYSIS_CHUNK_SIZE
     analysis_chunk_overlap: int = _DEFAULT_ANALYSIS_CHUNK_OVERLAP
@@ -261,6 +263,7 @@ class Settings(BaseSettings):
         "analysis_max_output_tokens",
         "analysis_max_attempts",
         "analysis_daily_limit_per_user",
+        "questions_daily_limit_per_user",
     )
     @classmethod
     def analysis_positive_limits(cls, value: int) -> int:
