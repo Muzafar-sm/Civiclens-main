@@ -80,7 +80,8 @@ services:
   postgres:
     image: postgres:15
     ports:
-      - "127.0.0.1:5432:5432"
+      # Not 5432, which a PostgreSQL installed on the computer usually has.
+      - "127.0.0.1:5442:5432"
     environment:
       - POSTGRES_USER=admin
       - POSTGRES_PASSWORD=secret
