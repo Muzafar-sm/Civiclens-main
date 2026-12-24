@@ -97,13 +97,13 @@ All routes need a session except login. Unsafe methods also need an allowed `Ori
 | `POST /api/documents/{id}/analyze` | Queue an analysis (202) |
 | `GET /api/documents/{id}/insights`, `.../latest`, `.../{insight_id}` | History and results |
 | `POST /api/documents/{id}/insights/{insight_id}/cancel` | Cancel |
-| `POST /api/search` | Passages matching `query`, optionally in one `document_id`. POST keeps search terms out of URLs and logs. |
+| `POST /api/search` | Passages matching `query`, optionally in one `document_id`. POST keeps search terms out of API logs. The page itself is `/search?q=...`, so that searches can be bookmarked. |
 
 Another user's document always looks like a missing one (404).
 
 ## Known limitations
 
-- Search has no page in the web application yet, only the API.
+- Search returns at most 50 passages and has no paging. The page shows the best 10. The API does not report where a word matched, so the page highlights only words exactly as typed. A passage reports the heading it begins under, which may not be the heading above the match.
 - No semantic search or question answering. See the [design](PHASE_1E_DESIGN.md).
 - Reports longer than about 150 full pages are refused.
 - `gpt-6-luna` has only been tested against a local stand-in, never through a real call.

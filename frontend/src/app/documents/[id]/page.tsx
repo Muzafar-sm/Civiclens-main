@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Navbar from '../../../../components/Navbar';
 import Footer from '../../../../components/Footer';
 import DocumentAnalysisPanel from '@/components/DocumentAnalysisPanel';
@@ -13,6 +13,7 @@ import {
   getDocument,
   statusLabel,
 } from '@/lib/api';
+import { splitAtRange } from '@/lib/search';
 import { ApiError, DocumentMetadata } from '@/types/documents';
 
 function statusBadgeClass(status: string): string {
@@ -28,9 +29,15 @@ function statusBadgeClass(status: string): string {
   }
 }
 
-export default function DocumentDetailPage() {
+function scrollToPassage(element: HTMLElement | null) {
+  element?.scrollIntoView({ block: 'center' });
+  element?.focus({ preventScroll: true });
+}
+
+function DocumentDetail() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const rawId = params?.id;
   const documentId =
     typeof rawId === 'string' ? Number.parseInt(rawId, 10) : Number.NaN;
@@ -70,6 +77,14 @@ export default function DocumentDetailPage() {
   useEffect(() => {
     void loadDocument();
   }, [loadDocument]);
+
+  // Search results link to a character range of the extracted text.
+  const from = searchParams.get('from');
+  const to = searchParams.get('to');
+  const passage = useMemo(
+    () => splitAtRange(document?.raw_text ?? '', from, to),
+    [document, from, to]
+  );
 
   const handleDelete = async () => {
     if (!document) return;
@@ -226,7 +241,22 @@ export default function DocumentDetailPage() {
                   </h2>
                   {document.raw_text ? (
                     <pre className="whitespace-pre-wrap break-words rounded-md bg-gray-50 border border-gray-200 p-4 text-sm text-gray-800 max-h-[32rem] overflow-auto">
-                      {document.raw_text}
+                      {passage ? (
+                        <>
+                          {passage[0]}
+                          <mark
+                            // Runs when the passage appears, so it scrolls once.
+                            ref={scrollToPassage}
+                            tabIndex={-1}
+                            className="bg-amber-100 text-gray-900 focus:outline-none"
+                          >
+                            {passage[1]}
+                          </mark>
+                          {passage[2]}
+                        </>
+                      ) : (
+                        document.raw_text
+                      )}
                     </pre>
                   ) : (
                     <p className="text-sm text-gray-600">
@@ -249,5 +279,13 @@ export default function DocumentDetailPage() {
       </div>
       <Footer />
     </>
+  );
+}
+
+export default function DocumentDetailPage() {
+  return (
+    <Suspense fallback={null}>
+      <DocumentDetail />
+    </Suspense>
   );
 }

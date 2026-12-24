@@ -1,4 +1,4 @@
-const PROTECTED_PREFIXES = ["/dashboard", "/documents", "/analyze"];
+const PROTECTED_PREFIXES = ["/dashboard", "/documents", "/analyze", "/search"];
 
 export const DEFAULT_SIGNED_IN_PATH = "/dashboard";
 

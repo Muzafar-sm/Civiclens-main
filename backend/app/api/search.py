@@ -51,7 +51,7 @@ class SearchResponse(BaseModel):
     passages: list[PassageResponse]
 
 
-# POST, so search terms stay out of URLs, proxy logs and browser history.
+# POST, so search terms stay out of the API's URLs and logs.
 @router.post("", response_model=SearchResponse)
 def search_endpoint(
     body: SearchRequest,

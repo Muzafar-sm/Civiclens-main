@@ -8,6 +8,7 @@ import {
   DocumentStatusPayload,
   DuplicateDocumentError,
 } from "@/types/documents";
+import type { SearchResponse } from "@/types/search";
 
 const DEFAULT_API_BASE = "http://localhost:8000";
 
@@ -270,6 +271,21 @@ export async function cancelAnalysis(
     `/api/documents/${documentId}/insights/${insightId}/cancel`,
     { method: "POST" },
     "Failed to cancel analysis"
+  );
+}
+
+export async function searchDocuments(
+  query: string,
+  limit: number
+): Promise<SearchResponse> {
+  return requestJson<SearchResponse>(
+    "/api/search",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query, limit }),
+    },
+    "Search failed"
   );
 }
 
