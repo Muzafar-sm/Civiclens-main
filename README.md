@@ -4,7 +4,7 @@ CivicLens analyses government documents. Upload a policy, report or notification
 
 https://github.com/user-attachments/assets/960659a9-1b26-4db6-83b5-ae9b03a8320c
 
-**Status:** not yet in production. Question answering is not built, and analysis quality has not been measured.
+**Status:** not yet in production. Keyword search is available through the API. Question answering is not built, and analysis quality has not been measured.
 
 ## Run it locally
 

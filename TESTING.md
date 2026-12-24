@@ -15,6 +15,8 @@ python -m venv .venv
 
 Tests use in-memory or temporary SQLite databases and a temporary storage folder. `tests/conftest.py` points `DATABASE_URL` at a closed port, so a mistaken connection fails instead of reaching a real server. The OpenAI SDK is mocked or pointed at a local stub server.
 
+`tests/test_search.py` is the exception: SQLite has no text search, so it starts a throwaway PostgreSQL cluster. It needs the PostgreSQL server programs (set `PG_BIN` if they are not found). Without them it is skipped locally and fails in CI.
+
 SQLite does not reproduce PostgreSQL locking. The three `stage_*_pg_verify.py` scripts start a throwaway PostgreSQL cluster with the locally installed binaries, check migrations and concurrency, and delete it:
 
 ```powershell

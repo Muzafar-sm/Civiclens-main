@@ -25,6 +25,13 @@ Check afterwards:
 
 Back up first, then pull the new version and run the same `up -d --build` command. Running analyses return to the queue.
 
+After the update that adds keyword search, make existing documents searchable once:
+
+```sh
+docker compose -f docker-compose.prod.yml --env-file deploy/production.env exec backend \
+  python -m app.cli documents index
+```
+
 To roll back, check out the previous version and rebuild. If the update included a migration, restore the backup instead of downgrading.
 
 ## Environment variables

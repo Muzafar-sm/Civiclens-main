@@ -64,6 +64,26 @@ Document text is sent as a separate user message, never joined to the instructio
 
 These rules prove a quotation exists. They do not prove the model understood it. Topics are not checked, and a hostile document can still influence the wording of a summary.
 
+## Keyword search
+
+Uploading a document splits its stored text into passages of up to 1,500 characters that never cross a PDF page. Each passage keeps its document, page, nearest heading and exact character range. Search returns passages only; nothing generates an answer.
+
+- **Ownership:** the owner comes from the session and is part of the same `WHERE` clause as the text match. A foreign key on document *and* owner makes a passage under the wrong owner impossible.
+- **Freshness:** PostgreSQL computes the search column from the text. Deleting a document deletes its passages through the foreign key. Rebuilding replaces them in one transaction, so readers see the old passages or the new ones.
+- **Matching:** all terms must occur in one passage. If none has them all, passages with some of the terms are returned and marked `"match": "any"`. Quotation marks, `OR` and `-word` work.
+- **Numbers:** `1,25,000`, `125000` and `१,२५,०००` are the same. `2025` finds `14/2025` and `2025-26`. Dates match as words, so `12 May 2026` does not find `12/05/2026`.
+
+| Language | Support |
+|---|---|
+| English | Word forms: "policy" finds "policies" |
+| Hindi | Word forms, also for English words in the same document. Common words are not ignored. |
+| Marathi | **Exact words only.** PostgreSQL has no rules for it: `ग्रंथालय` does not find `ग्रंथालयांसाठी`. |
+| Other scripts | Exact words only. A notice says so. |
+
+Not supported: parts of words, spelling mistakes, synonyms, translation, and tables beyond their extracted words. Hindi and Marathi are told apart by frequent words, so a very short text may be treated as "other".
+
+Hindi rules need PostgreSQL 14 or newer. `python scripts/search_benchmark.py` measures relevance and speed on synthetic data.
+
 ## API
 
 All routes need a session except login. Unsafe methods also need an allowed `Origin` and `X-CSRF-Token`. In development the full schema is at `/docs`.
@@ -77,12 +97,14 @@ All routes need a session except login. Unsafe methods also need an allowed `Ori
 | `POST /api/documents/{id}/analyze` | Queue an analysis (202) |
 | `GET /api/documents/{id}/insights`, `.../latest`, `.../{insight_id}` | History and results |
 | `POST /api/documents/{id}/insights/{insight_id}/cancel` | Cancel |
+| `POST /api/search` | Passages matching `query`, optionally in one `document_id`. POST keeps search terms out of URLs and logs. |
 
 Another user's document always looks like a missing one (404).
 
 ## Known limitations
 
-- No retrieval or question answering yet. See the [proposal](PHASE_1E_DESIGN.md).
+- Search has no page in the web application yet, only the API.
+- No semantic search or question answering. See the [design](PHASE_1E_DESIGN.md).
 - Reports longer than about 150 full pages are refused.
 - `gpt-6-luna` has only been tested against a local stand-in, never through a real call.
 - Jobs run in order, so a few very long reports can keep every worker busy.

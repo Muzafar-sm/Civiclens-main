@@ -1,6 +1,6 @@
 # Phase 1E design: retrieval and grounded answers
 
-**Status: proposal. Nothing here is built.** Prices were read on 24 December 2026.
+**Status:** step 1E.1, keyword search, is built; see [ARCHITECTURE.md](ARCHITECTURE.md#keyword-search). Everything about embeddings and answers is still a proposal. Prices were read on 24 December 2026.
 
 ## Recommendation
 
