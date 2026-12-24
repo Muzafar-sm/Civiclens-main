@@ -4,7 +4,7 @@ import hashlib
 from datetime import datetime
 from unittest.mock import patch
 
-from app.models import Document, Insight
+from app.models import AuditEvent, Document, Insight
 from app.services.extraction import ExtractionResult
 from app.storage.local import LocalStorage
 
@@ -134,7 +134,7 @@ def test_delete_removes_file_and_row(client, storage_dir, db_session):
     assert list(storage_dir.rglob("note.txt")) == []
 
 
-def test_delete_with_insights_returns_409(client, db_session, storage_dir):
+def test_delete_removes_insights_file_and_is_audited(client, db_session, storage_dir):
     upload = client.post(
         "/api/documents/upload",
         files={"file": ("note.txt", b"keep me", "text/plain")},
@@ -154,9 +154,13 @@ def test_delete_with_insights_returns_409(client, db_session, storage_dir):
     db_session.commit()
 
     response = client.delete(f"/api/documents/{doc_id}")
-    assert response.status_code == 409
-    assert client.get(f"/api/documents/{doc_id}").status_code == 200
-    assert list(storage_dir.rglob("note.txt"))
+    assert response.status_code == 204
+    assert client.get(f"/api/documents/{doc_id}").status_code == 404
+    assert not list(storage_dir.rglob("note.txt"))
+    db_session.expire_all()
+    assert db_session.query(Insight).filter_by(document_id=doc_id).count() == 0
+    event = db_session.query(AuditEvent).filter_by(action="document.delete").one()
+    assert event.target_id == str(doc_id) and event.details == {"insights_deleted": 1}
 
 
 def test_db_insert_failure_removes_stored_file(storage_dir, db_session, test_user):
@@ -231,14 +235,13 @@ def test_storage_delete_failure_after_db_delete_removes_row(storage_dir, db_sess
     assert db_session.get(Document, doc_id) is None
 
 
-def test_upload_does_not_call_analyze_document_backend(client):
-    with patch("app.ai.analysis.analyze_document_backend") as analyze:
-        response = client.post(
-            "/api/documents/upload",
-            files={"file": ("note.txt", b"no ai", "text/plain")},
-        )
+def test_upload_does_not_start_an_analysis(client, db_session):
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("note.txt", b"no ai", "text/plain")},
+    )
     assert response.status_code == 201
-    analyze.assert_not_called()
+    assert db_session.query(Insight).count() == 0
 
 
 def test_hash_matches_original_bytes(client, db_session):
@@ -252,3 +255,21 @@ def test_hash_matches_original_bytes(client, db_session):
     assert doc is not None
     assert doc.content_hash == hashlib.sha256(payload).hexdigest()
     assert doc.byte_size == len(payload)
+
+
+def test_storage_quota_blocks_uploads_until_space_is_freed(client, monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("MAX_STORAGE_BYTES_PER_USER", "10")
+    get_settings.cache_clear()
+
+    def upload(data):
+        return client.post(
+            "/api/documents/upload", files={"file": ("n.txt", data, "text/plain")}
+        )
+
+    first = upload(b"12345678")
+    assert first.status_code == 201
+    assert upload(b"abc").status_code == 413
+    assert client.delete(f"/api/documents/{first.json()['id']}").status_code == 204
+    assert upload(b"abc").status_code == 201

@@ -77,6 +77,7 @@ class FakeProvider(AnalysisProvider):
         self.default_response = default_response
         self.summary_response = summary_response
         self.calls: list[str] = []
+        self.instructions: list[str] = []
 
     @property
     def provider_name(self) -> str:
@@ -88,9 +89,10 @@ class FakeProvider(AnalysisProvider):
 
     def analyze(self, request: AnalysisRequest) -> AnalysisResult:
         self.calls.append(request.text)
+        self.instructions.append(request.instructions)
         if self.error is not None:
             raise self.error
-        if "Validated findings JSON" in request.text and self.summary_response is not None:
+        if "final executive summary" in request.instructions and self.summary_response is not None:
             return self.summary_response.model_copy(deep=True)
         if self.responses:
             return self.responses.pop(0)
@@ -100,7 +102,7 @@ class FakeProvider(AnalysisProvider):
 
 
 def test_prompt_version_constant():
-    assert PROMPT_VERSION == "document-analysis-v1"
+    assert PROMPT_VERSION == "document-analysis-v2"
 
 
 def test_empty_document_rejected():
@@ -128,7 +130,8 @@ def test_single_chunk_analysis_one_provider_call():
     )
     result = analyze_document(text, provider=provider, settings=_settings(analysis_chunk_size=4000))
     assert len(provider.calls) == 1
-    assert "complete civic" in provider.calls[0].lower() or "complete" in provider.calls[0]
+    assert provider.calls == [text]
+    assert "complete civic" in provider.instructions[0]
     assert result.key_findings[0].supporting_evidence == "exact evidence quote"
     assert result.executive_summary.startswith("Council")
 
@@ -163,8 +166,8 @@ def test_multi_chunk_analysis_uses_chunk_plus_summary_calls():
     result = analyze_document(text, provider=provider, settings=settings)
     # N chunk calls + 1 summary
     assert len(provider.calls) >= 3
-    assert any("chunk" in call.lower() for call in provider.calls[:-1])
-    assert "Validated findings JSON" in provider.calls[-1]
+    assert all("chunk" in item for item in provider.instructions[:-1])
+    assert "final executive summary" in provider.instructions[-1]
     assert result.executive_summary.startswith("The city recorded")
     assert result.key_findings
     for finding in result.key_findings:
@@ -404,9 +407,7 @@ def test_summary_prompt_includes_only_validated_json_not_full_document():
     )
     analyze_document(text, provider=provider, settings=settings)
     summary_prompt = provider.calls[-1]
-    assert "Validated findings JSON" in summary_prompt
     # Full raw document should not be dumped into the summary call.
     assert "padding padding padding" not in summary_prompt
-    payload_start = summary_prompt.index("{")
-    payload = json.loads(summary_prompt[payload_start:])
+    payload = json.loads(summary_prompt)
     assert "key_findings" in payload

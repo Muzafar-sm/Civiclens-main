@@ -1,0 +1,16 @@
+{$DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+
+	# Everything else on the API, including /health/ready, stays internal.
+	handle /api/* {
+		# Slightly above MAX_UPLOAD_BYTES to leave room for the multipart envelope.
+		request_body {
+			max_size 11MB
+		}
+		reverse_proxy backend:8000
+	}
+	handle {
+		reverse_proxy frontend:3000
+	}
+}

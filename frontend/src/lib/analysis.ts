@@ -13,6 +13,10 @@ import type {
 
 export function analysisStatusLabel(status: AnalysisStatus | string): string {
   switch (status) {
+    case "queued":
+      return "Queued";
+    case "cancelled":
+      return "Cancelled";
     case "processing":
       return "Processing";
     case "completed":
@@ -26,6 +30,7 @@ export function analysisStatusLabel(status: AnalysisStatus | string): string {
 
 export function analysisStatusBadgeClass(status: AnalysisStatus | string): string {
   switch (status) {
+    case "queued":
     case "processing":
       return "bg-blue-100 text-blue-800";
     case "completed":
@@ -37,12 +42,22 @@ export function analysisStatusBadgeClass(status: AnalysisStatus | string): strin
   }
 }
 
+export function isActive(item: { analysis_status: string }): boolean {
+  return item.analysis_status === "queued" || item.analysis_status === "processing";
+}
+
+export function progressText(item: InsightHistoryItem): string {
+  if (item.analysis_status === "queued") return "Waiting for a worker to start.";
+  if (!item.progress_total) return "Starting.";
+  return `${item.progress_done ?? 0} of ${item.progress_total} steps finished.`;
+}
+
 export function hasActiveProcessing(
   history: InsightHistoryItem[],
   requestInFlight: boolean
 ): boolean {
   if (requestInFlight) return true;
-  return history.some((item) => item.analysis_status === "processing");
+  return history.some(isActive);
 }
 
 export function canAnalyseDocument(options: {
@@ -217,22 +232,11 @@ export function messageForAnalysisError(err: unknown): string {
         return err.message || "Analysis request failed.";
     }
   }
-  if (err instanceof TypeError || (err instanceof Error && /fetch|network/i.test(err.message))) {
-    return (
-      "The connection was interrupted while analysis was running. " +
-      "Refreshing history — the server may still be processing this document."
-    );
+  if (err instanceof TypeError) {
+    return "The CivicLens server cannot be reached. A queued analysis keeps running.";
   }
   if (err instanceof Error && err.message.trim()) {
     return err.message;
   }
   return "Analysis request failed.";
-}
-
-export function isLikelyNetworkError(err: unknown): boolean {
-  if (err instanceof TypeError) return true;
-  if (err instanceof Error && /fetch|network|Failed to fetch/i.test(err.message)) {
-    return true;
-  }
-  return false;
 }

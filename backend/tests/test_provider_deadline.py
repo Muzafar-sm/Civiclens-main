@@ -72,6 +72,7 @@ def test_total_deadline_aborts_a_trickling_call(trickle_server, monkeypatch):
     monkeypatch.setenv("OPENAI_BASE_URL", base_url)
     provider = OpenAIAnalysisProvider(_settings())
 
+    provider._get_client()  # the first SDK import is slow and is not part of the deadline
     started = time.monotonic()
     with pytest.raises(ProviderTimeoutError, match="total deadline"):
         provider.analyze(AnalysisRequest(text="civic text"))

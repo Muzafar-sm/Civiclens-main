@@ -69,20 +69,46 @@ def test_extract_pdf_corrupt_fails():
     assert "Failed to parse PDF" in result.error_message
 
 
-def test_extract_pdf_ready_when_text_present():
-    with (
-        patch("app.services.extraction._pdf_page_count", return_value=2),
-        patch(
-            "app.services.extraction._extract_pdf_text",
-            return_value="The council approved longer library hours.",
-        ),
-    ):
-        result = extract_pdf(b"%PDF mock")
+def make_pdf(*pages: str) -> bytes:
+    """A minimal valid PDF with one line of Helvetica text per page."""
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(len(pages)))
+    objects = [
+        "<</Type/Catalog/Pages 2 0 R>>",
+        f"<</Type/Pages/Count {len(pages)}/Kids[{kids}]>>",
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ]
+    for i, text in enumerate(pages):
+        stream = f"BT /F1 12 Tf 72 700 Td ({text}) Tj ET"
+        objects.append(
+            f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents {5 + 2 * i} 0 R"
+            "/Resources<</Font<</F1 3 0 R>>>>>>"
+        )
+        objects.append(f"<</Length {len(stream)}>>stream\n{stream}\nendstream")
+    out, offsets = "%PDF-1.4\n", []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj{body}\nendobj\n"
+    xref = "".join(f"{offset:010} 00000 n \n" for offset in offsets)
+    size = len(objects) + 1
+    out += (
+        f"xref\n0 {size}\n0000000000 65535 f \n{xref}"
+        f"trailer<</Size {size}/Root 1 0 R>>\nstartxref\n{len(out)}\n%%EOF"
+    )
+    return out.encode("latin-1")
+
+
+def test_extract_real_pdf_and_locate_quotes_by_page():
+    from app.ai.schemas.analysis import AnalysisResult
+    from app.ai.services.evidence import add_source_locations
+
+    result = extract_pdf(make_pdf("Cover page", "The council approved longer library hours."))
     assert result.outcome == "ready"
     assert result.page_count == 2
-    assert result.word_count == 6
-    assert result.text is not None
-    assert "library hours" in result.text
+    assert result.word_count == 8
+    finding = {"title": "t", "description": "d", "supporting_evidence": "longer library hours"}
+    analysis = AnalysisResult.model_validate({"executive_summary": "s", "key_findings": [finding]})
+    located = add_source_locations(result.text, analysis)
+    assert located.key_findings[0].source_location == "Page 2"
 
 
 def test_extract_document_dispatches_by_content_type():
@@ -95,11 +121,26 @@ def test_extract_document_dispatches_by_content_type():
     assert "Unsupported content type" in (unsupported.error_message or "")
 
 
-def test_extract_document_does_not_import_analysis_module():
-    import sys
+def test_pdf_that_hangs_the_parser_is_killed(monkeypatch):
+    import subprocess
 
-    sys.modules.pop("app.ai.analysis", None)
     from app.services import extraction
 
-    assert "app.ai.analysis" not in sys.modules
-    assert extraction.extract_txt is not None
+    def hang(*args, timeout, **kwargs):
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(extraction.subprocess, "run", hang)
+    result = extraction.extract_pdf(b"%PDF")
+    assert result.outcome == "failed" and "too long" in result.error_message
+
+
+def test_pdf_process_gets_no_secrets(monkeypatch):
+    from app.services import extraction
+
+    seen = {}
+    real = extraction.subprocess.run
+    monkeypatch.setattr(
+        extraction.subprocess, "run", lambda *a, **kw: seen.update(kw["env"]) or real(*a, **kw)
+    )
+    extraction.extract_pdf(b"not a pdf")
+    assert not {"DATABASE_URL", "OPENAI_API_KEY"} & set(seen)

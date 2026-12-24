@@ -54,8 +54,6 @@ def _route_status(environment_overrides: dict) -> dict:
     """Import main in a fresh interpreter with the given environment."""
     backend = Path(__file__).resolve().parents[1]
     code = (
-        "import sys, unittest.mock as m\n"
-        "sys.modules['torch'] = m.MagicMock(); sys.modules['transformers'] = m.MagicMock()\n"
         "from fastapi.testclient import TestClient\n"
         "import main\n"
         "c = TestClient(main.app)\n"
@@ -94,8 +92,7 @@ def test_production_startup_fails_without_explicit_origins():
     env.pop("CORS_ORIGINS", None)
     out = subprocess.run(
         [sys.executable, "-c",
-         "import sys, unittest.mock as m; sys.modules['torch']=m.MagicMock();"
-         " sys.modules['transformers']=m.MagicMock(); import main"],
+         "import main"],
         cwd=str(backend), env=env, capture_output=True, text=True, timeout=120,
     )
     assert out.returncode != 0

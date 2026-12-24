@@ -4,7 +4,12 @@
  * - app.schemas.insights (InsightDetailResponse / history)
  */
 
-export type AnalysisStatus = "processing" | "completed" | "failed";
+export type AnalysisStatus = 
+  | "queued"
+  | "processing"
+  | "completed"
+  | "failed"
+  | "cancelled";
 
 export interface AnalysisFinding {
   title: string;
@@ -48,6 +53,8 @@ export interface InsightHistoryItem {
   completed_at: string | null;
   error_message: string | null;
   summary: string | null;
+  progress_done?: number | null;
+  progress_total?: number | null;
 }
 
 export interface InsightHistoryResponse {
@@ -67,5 +74,7 @@ export interface InsightDetail {
   completed_at: string | null;
   error_message: string | null;
   summary: string | null;
+  progress_done?: number | null;
+  progress_total?: number | null;
   result_json: AnalysisResultPayload | Record<string, unknown> | null;
 }

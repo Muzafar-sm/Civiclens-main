@@ -237,7 +237,6 @@ export default function DocumentDetailPage() {
 
                 <DocumentAnalysisPanel
                   documentId={document.id}
-                  filename={document.filename}
                   documentStatus={document.status}
                   hasExtractedText={Boolean(
                     document.raw_text && document.raw_text.trim()

@@ -39,6 +39,13 @@ export class ApiError extends Error {
     this.status = status;
     this.detail = detail;
   }
+
+  /** Stable backend error code, for example "session_required". */
+  get code(): string | null {
+    if (!this.detail || typeof this.detail !== "object") return null;
+    const code = (this.detail as { code?: unknown }).code;
+    return typeof code === "string" ? code : null;
+  }
 }
 
 export class DuplicateDocumentError extends ApiError {

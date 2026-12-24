@@ -1,69 +1,67 @@
-"""Persist analysis lifecycle around DocumentAnalysisService.
+"""Queue, run and record document analyses. The Insight row is the job.
 
-Creates Insight rows, commits before provider calls, and records failures.
-Does not implement chunking, prompts, or provider SDK details.
+    request_analysis   API: inserts a ``queued`` row and returns at once
+    claim_next_insight worker: queued -> processing, takes a lease
+    execute_insight    worker: runs the engine, then completed or failed
+    cancel_analysis    API: queued or processing -> cancelled
+    sweep_stale        worker: an expired lease is requeued, or failed once
+                       ANALYSIS_MAX_ATTEMPTS runs have been used
 
-Ownership (Phase 1D.6): every entry point takes ``owner_id`` and resolves the
-document through ``app.services.access``. Insights inherit ownership from
-their document; an Insight is reachable only through its owned document.
+Ownership (Phase 1D.6): API entry points take ``owner_id`` and resolve the
+document through ``app.services.access``. Workers act on already-queued rows.
 
-Processing lease (Phase 1D.6 Stage 4), all on the database clock:
-* the processing row is created with ``lease_expires_at = db_now + lease``;
-* before every provider call the lease is renewed, but only while the row is
-  still processing AND the current lease has not expired. Zero rows -> the
-  lease is lost and the worker stops before another paid call;
-* completion/failure writes apply only while the row is still processing, so
-  a late worker can never overwrite a recovered row;
-* an expired lease is recovered (failed + audit event, one transaction) by the
-  next analyze request for the document, by the worker that lost it, or by
-  the admin CLI. Rows without a lease are recovered only by the CLI with
-  ``--include-unleased``.
+Leases use the database clock. Before every provider call the worker renews its
+lease, which succeeds only while the row is still processing, the lease has not
+expired and ``attempts`` is the number it claimed. Zero rows means the job was
+cancelled, recovered or given to another worker, so it stops before another
+paid call. Completion and failure writes carry the same conditions, so a late
+worker can never overwrite someone else's attempt.
+
+Finished parts of a long document are saved in ``result_json`` with each lease
+renewal, as ``{"checkpoint": {"key", "chunks"}}``. A restarted job, or a new
+request after a failure or cancellation, continues from them instead of paying
+again. The API returns ``result_json`` only for completed analyses. Rows without a lease are
+recovered only by the admin CLI with ``--include-unleased``.
 """
 
 from __future__ import annotations
 
 import hashlib
 import logging
-from datetime import datetime
+import time
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from typing import Any
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.ai.providers.base import (
-    ProviderAuthenticationError,
-    ProviderConfigurationError,
-    ProviderError,
-    ProviderIncompleteResponseError,
-    ProviderInvalidResponseError,
-    ProviderRequestError,
-    ProviderTimeoutError,
-)
+from app.ai.providers.base import ProviderError, ProviderInvalidResponseError
 from app.ai.schemas.analysis import AnalysisResult
 from app.ai.services.analysis_service import DocumentAnalysisService
-from app.ai.services.exceptions import (
-    AnalysisConfigurationError,
-    AnalysisError,
-    AnalysisLimitExceededError,
-    EmptyDocumentError,
-    EvidencePolicyError,
-    InvalidPreparedTextError,
-)
+from app.ai.services.exceptions import AnalysisError, AnalysisLimitExceededError
+from app.ai.services.planning import plan_analysis
 from app.ai.services.prompts import PROMPT_VERSION
 from app.auth.audit import record_event
 from app.core.config import get_settings
-from app.models import Document, Insight
-from app.models.types import db_now, db_now_plus
+from app.models import AuditEvent, Document, Insight, User
+from app.models.types import db_now, db_now_plus, utcnow
 from app.services.access import get_owned_document
 
 logger = logging.getLogger(__name__)
 
+ANALYSIS_STATUS_QUEUED = "queued"
 ANALYSIS_STATUS_PROCESSING = "processing"
 ANALYSIS_STATUS_COMPLETED = "completed"
 ANALYSIS_STATUS_FAILED = "failed"
+ANALYSIS_STATUS_CANCELLED = "cancelled"
 
 _READY_STATUS = "ready"
+_ACTIVE_STATUSES = (ANALYSIS_STATUS_QUEUED, ANALYSIS_STATUS_PROCESSING)
 _ENGINE_STATUSES = (
+    ANALYSIS_STATUS_QUEUED,
+    ANALYSIS_STATUS_CANCELLED,
     ANALYSIS_STATUS_PROCESSING,
     ANALYSIS_STATUS_COMPLETED,
     ANALYSIS_STATUS_FAILED,
@@ -104,21 +102,12 @@ class InsightNotFoundError(Exception):
         super().__init__(f"Insight {insight_id} not found")
 
 
-class AnalysisExecutionError(Exception):
-    """Analysis failed after a processing Insight was persisted."""
+class AnalysisQuotaExceededError(Exception):
+    """The user has reached the daily analysis limit."""
 
-    def __init__(
-        self,
-        message: str,
-        *,
-        status_code: int,
-        insight: Insight,
-        code: str | None = None,
-    ) -> None:
-        self.status_code = status_code
-        self.insight = insight
-        self.code = code
-        super().__init__(message)
+
+class JobReleased(Exception):
+    """Raised between provider calls when the worker is shutting down."""
 
 
 class AnalysisLeaseLostError(Exception):
@@ -129,15 +118,19 @@ ABANDONED_MESSAGE = (
     "Analysis was abandoned before completion (its processing lease expired). "
     "No result was saved. You can run the analysis again."
 )
-CODE_ANALYSIS_ABANDONED = "analysis_abandoned"
-_ABANDONED_STATUS_CODE = 409
 
 
 def _processing(insight_id: int):
     return (Insight.id == insight_id, Insight.analysis_status == ANALYSIS_STATUS_PROCESSING)
 
 
-def renew_lease(session: Session, insight_id: int, lease_seconds: int) -> None:
+def _claimed(insight_id: int, attempt: int):
+    return (*_processing(insight_id), Insight.attempts == attempt)
+
+
+def renew_lease(
+    session: Session, insight_id: int, lease_seconds: int, *, attempt: int, **progress: Any
+) -> None:
     """Extend the lease only if still processing and NOT already expired.
 
     An expired lease is never resurrected, even if nobody has recovered the
@@ -145,8 +138,8 @@ def renew_lease(session: Session, insight_id: int, lease_seconds: int) -> None:
     """
     result = session.execute(
         update(Insight)
-        .where(*_processing(insight_id), Insight.lease_expires_at > db_now())
-        .values(lease_expires_at=db_now_plus(lease_seconds))
+        .where(*_claimed(insight_id, attempt), Insight.lease_expires_at > db_now())
+        .values(lease_expires_at=db_now_plus(lease_seconds), **progress)
         .execution_options(synchronize_session=False)
     )
     if result.rowcount != 1:
@@ -177,7 +170,6 @@ def recover_expired_insight(
             analysis_status=ANALYSIS_STATUS_FAILED,
             error_message=ABANDONED_MESSAGE,
             completed_at=datetime.now(),
-            result_json=None,
         )
         .returning(Insight.document_id, Insight.lease_expires_at, Insight.generated_at)
         .execution_options(synchronize_session=False)
@@ -218,59 +210,15 @@ def list_stale_insights(session: Session, *, include_unleased: bool = False) -> 
     )
 
 
-def _abandoned_error(session: Session, insight_id: int) -> AnalysisExecutionError:
-    session.expire_all()
-    row = session.get(Insight, insight_id)
-    return AnalysisExecutionError(
-        ABANDONED_MESSAGE,
-        status_code=_ABANDONED_STATUS_CODE,
-        insight=row,
-        code=CODE_ANALYSIS_ABANDONED,
-    )
-
-
 def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _safe_error_message(exc: BaseException) -> str:
-    """Human-readable error without credentials or document body."""
-    text = str(exc).strip() or exc.__class__.__name__
-    if len(text) > 500:
-        return text[:497] + "..."
-    return text
-
-
-def _http_status_for_exception(exc: BaseException) -> int:
-    if isinstance(exc, ProviderConfigurationError):
-        return 503
-    if isinstance(exc, ProviderTimeoutError):
-        return 504
-    if isinstance(
-        exc,
-        (
-            ProviderAuthenticationError,
-            ProviderRequestError,
-            ProviderInvalidResponseError,
-            ProviderIncompleteResponseError,
-            ProviderError,
-        ),
-    ):
-        return 502
-    if isinstance(exc, AnalysisLimitExceededError):
-        return 413
-    if isinstance(
-        exc,
-        (
-            EmptyDocumentError,
-            InvalidPreparedTextError,
-            AnalysisConfigurationError,
-            EvidencePolicyError,
-            AnalysisError,
-        ),
-    ):
-        return 502
-    return 502
+    """The message of our own errors; anything else could quote internals."""
+    if isinstance(exc, (ProviderError, AnalysisError)):
+        return str(exc)[:500] or exc.__class__.__name__
+    return "Analysis failed unexpectedly. No result was saved."
 
 
 def _require_analysable_document(document: Document | None, document_id: int) -> Document:
@@ -290,12 +238,12 @@ def _require_analysable_document(document: Document | None, document_id: int) ->
     return document
 
 
-def _active_processing(session: Session, document_id: int) -> Insight | None:
+def _active_analysis(session: Session, document_id: int) -> Insight | None:
     return (
         session.query(Insight)
         .filter(
             Insight.document_id == document_id,
-            Insight.analysis_status == ANALYSIS_STATUS_PROCESSING,
+            Insight.analysis_status.in_(_ACTIVE_STATUSES),
         )
         .order_by(Insight.id.asc())
         .first()
@@ -352,181 +300,298 @@ def get_analysis_insight(
     return insight
 
 
-def run_document_analysis(
-    session: Session,
-    document_id: int,
-    analysis_service: DocumentAnalysisService,
-    *,
-    owner_id: int,
-) -> Insight:
-    """Create a processing Insight, analyse, then complete or fail the row.
+def _checkpoint_key(input_hash: str, model_name: str) -> str:
+    """Finished parts fit only the same text, prompt, model and chunk settings."""
+    settings = get_settings()
+    return sha256_text(
+        f"{input_hash}|{PROMPT_VERSION}|{model_name}|{settings.openai_reasoning_effort}|"
+        f"{settings.analysis_chunk_size}|{settings.analysis_chunk_overlap}"
+    )
 
-    The processing row is committed before any provider call so failures leave
-    an auditable failed Insight instead of rolling back the attempt.
-    """
-    # Ownership is checked before any Insight row or provider call exists.
+
+def _has_checkpoint(insight: Insight | None) -> bool:
+    return (
+        insight is not None
+        and isinstance(insight.result_json, dict)
+        and "checkpoint" in insight.result_json
+    )
+
+
+def _load_checkpoint(insight: Insight, key: str) -> list[AnalysisResult]:
+    if not _has_checkpoint(insight) or insight.result_json["checkpoint"]["key"] != key:
+        return []
+    return [
+        AnalysisResult.model_validate(chunk)
+        for chunk in insight.result_json["checkpoint"]["chunks"]
+    ]
+
+
+def _take_saved_parts(session: Session, document_id: int) -> dict | None:
+    """Move finished parts out of the latest attempt if it failed or was cancelled."""
+    latest = (
+        _engine_insights_query(session, document_id).order_by(Insight.id.desc()).first()
+    )
+    if not _has_checkpoint(latest) or latest.analysis_status not in (
+        ANALYSIS_STATUS_FAILED,
+        ANALYSIS_STATUS_CANCELLED,
+    ):
+        return None
+    saved, latest.result_json = latest.result_json, None
+    return saved
+
+
+def _enforce_daily_limit(session: Session, owner_id: int) -> None:
+    limit = get_settings().analysis_daily_limit_per_user
+    # The row lock makes concurrent requests by one user count each other.
+    session.execute(select(User.id).where(User.id == owner_id).with_for_update())
+    # Audit events, not Insights: deleting a document must not refund the limit.
+    used = session.execute(
+        select(func.count())
+        .select_from(AuditEvent)
+        .where(
+            AuditEvent.occurred_at > utcnow() - timedelta(hours=24),
+            AuditEvent.action == "analysis.request",
+            AuditEvent.actor == f"user:{owner_id}",
+        )
+    ).scalar_one()
+    if used >= limit:
+        session.rollback()
+        raise AnalysisQuotaExceededError(
+            f"You have reached the limit of {limit} analyses in 24 hours."
+        )
+
+
+def request_analysis(session: Session, document_id: int, *, owner_id: int) -> Insight:
+    """Queue an analysis of the owner's document. No provider call is made here."""
     document = _require_analysable_document(
         get_owned_document(session, document_id, owner_id), document_id
     )
-
-    active = _active_processing(session, document_id)
+    try:
+        # Refused here, a too large document costs neither money nor quota.
+        plan_analysis(document.raw_text, get_settings())
+    except AnalysisLimitExceededError as exc:
+        raise DocumentNotAnalysableError(str(exc), status_code=413) from exc
+    active = _active_analysis(session, document_id)
     if active is not None and not recover_expired_insight(
         session, active.id, actor=f"user:{owner_id}"
     ):
-        # Live lease (or a pre-lease row only the CLI may recover).
+        # Queued, a live lease, or a pre-lease row only the CLI may recover.
         raise AnalysisInProgressError(active.id)
+    _enforce_daily_limit(session, owner_id)
 
-    lease_seconds = get_settings().analysis_lease_seconds
-    text = document.raw_text or ""
-    input_hash = sha256_text(text)
-    now = datetime.now()
     insight = Insight(
-        document_id=document.id,
-        summary=None,
-        sentiment_label=None,
-        sentiment_score=None,
-        model_name=analysis_service.provider.model_name,
-        generated_at=now,
-        result_json=None,
-        analysis_status=ANALYSIS_STATUS_PROCESSING,
-        provider=analysis_service.provider.provider_name,
-        prompt_version=analysis_service.prompt_version or PROMPT_VERSION,
-        input_hash=input_hash,
-        error_message=None,
-        completed_at=None,
-        lease_expires_at=db_now_plus(lease_seconds),
+        document_id=document_id,
+        generated_at=datetime.now(),
+        analysis_status=ANALYSIS_STATUS_QUEUED,
+        prompt_version=PROMPT_VERSION,
+        input_hash=sha256_text(document.raw_text or ""),
+        result_json=_take_saved_parts(session, document_id),
     )
     session.add(insight)
     try:
+        session.flush()
+        record_event(
+            session,
+            actor=f"user:{owner_id}",
+            action="analysis.request",
+            target_type="insight",
+            target_id=insight.id,
+            details={"document_id": document_id},
+        )
         session.commit()
     except IntegrityError as exc:
-        # Partial unique index race: always surface as conflict, never 500.
+        # Lost a race: another request queued first, or the document was deleted.
         session.rollback()
-        active = _active_processing(session, document_id)
-        raise AnalysisInProgressError(
-            active.id if active is not None else 0
-        ) from exc
+        if get_owned_document(session, document_id, owner_id) is None:
+            raise DocumentNotFoundError(document_id) from exc
+        active = _active_analysis(session, document_id)
+        raise AnalysisInProgressError(active.id if active is not None else 0) from exc
+    logger.info("Queued analysis insight_id=%s document_id=%s", insight.id, document_id)
+    return insight
 
-    session.refresh(insight)
-    insight_id = insight.id
-    # Document status is intentionally unchanged during AI analysis.
+
+def cancel_analysis(
+    session: Session, document_id: int, insight_id: int, *, owner_id: int
+) -> Insight:
+    """Stop a queued or running analysis. A finished one is returned unchanged.
+
+    A provider call already in flight is not interrupted; its result is dropped.
+    """
+    get_analysis_insight(session, document_id, insight_id, owner_id=owner_id)
+    session.execute(
+        update(Insight)
+        .where(Insight.id == insight_id, Insight.analysis_status.in_(_ACTIVE_STATUSES))
+        .values(analysis_status=ANALYSIS_STATUS_CANCELLED, completed_at=datetime.now())
+        .execution_options(synchronize_session=False)
+    )
+    session.commit()
+    session.expire_all()
+    return get_analysis_insight(session, document_id, insight_id, owner_id=owner_id)
+
+
+def claim_next_insight(session: Session) -> Insight | None:
+    """Take the oldest queued job. Concurrent workers never claim the same row."""
+    insight = session.execute(
+        select(Insight)
+        .where(Insight.analysis_status == ANALYSIS_STATUS_QUEUED)
+        .order_by(Insight.id)
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    ).scalar_one_or_none()
+    if insight is None:
+        session.rollback()
+        return None
+    insight.analysis_status = ANALYSIS_STATUS_PROCESSING
+    insight.attempts += 1
+    insight.lease_expires_at = db_now_plus(get_settings().analysis_lease_seconds)
+    session.commit()
+    return insight
+
+
+def _requeue(session: Session, insight_id: int, attempt: int, *conditions, **values) -> bool:
+    requeued = session.execute(
+        update(Insight)
+        .where(*_claimed(insight_id, attempt), *conditions)
+        .values(analysis_status=ANALYSIS_STATUS_QUEUED, lease_expires_at=None, **values)
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    return requeued == 1
+
+
+def sweep_stale(session: Session) -> int:
+    """Requeue jobs whose worker died, or fail them when attempts are used up."""
+    max_attempts = get_settings().analysis_max_attempts
+    stale = [(row.id, row.attempts) for row in list_stale_insights(session)]
+    session.rollback()
+    handled = 0
+    for insight_id, attempt in stale:
+        if attempt >= max_attempts:
+            handled += recover_expired_insight(
+                session, insight_id, actor="system:analysis-worker"
+            )
+        elif _requeue(session, insight_id, attempt, Insight.lease_expires_at <= db_now()):
+            record_event(
+                session,
+                actor="system:analysis-worker",
+                action="insight.requeue_abandoned",
+                target_type="insight",
+                target_id=insight_id,
+                details={"attempt": attempt},
+            )
+            session.commit()
+            logger.warning("Requeued abandoned analysis insight_id=%s", insight_id)
+            handled += 1
+        else:
+            session.rollback()
+    return handled
+
+
+def execute_insight(
+    session: Session,
+    insight: Insight,
+    analysis_service: DocumentAnalysisService,
+    *,
+    should_stop: Callable[[], bool] = lambda: False,
+    on_progress: Callable[[], None] = lambda: None,
+) -> None:
+    """Run a claimed job to its end. Failures are recorded on the row, not raised."""
+    insight_id, attempt, document_id = insight.id, insight.attempts, insight.document_id
+    provider = analysis_service.provider
+    settings = get_settings()
+    lease_seconds = settings.analysis_lease_seconds
+    text = session.execute(
+        select(Document.raw_text).where(Document.id == document_id)
+    ).scalar_one_or_none()
+    key = _checkpoint_key(sha256_text(text or ""), provider.model_name)
+    finished = _load_checkpoint(insight, key)
+    saved = 0
+    started = time.monotonic()
+    session.commit()  # hold no transaction open during provider calls
+
+    def before_provider_call(
+        done: int, total: int, results: list[AnalysisResult]
+    ) -> None:
+        nonlocal saved
+        # Saved first, so neither a shutdown nor the time limit loses a paid part.
+        checkpoint = {"key": key, "chunks": [r.model_dump(mode="json") for r in results]}
+        renew_lease(
+            session,
+            insight_id,
+            lease_seconds,
+            attempt=attempt,
+            progress_done=done,
+            progress_total=total,
+            result_json={"checkpoint": checkpoint} if results else None,
+        )
+        saved = len(results)
+        on_progress()
+        if should_stop():
+            raise JobReleased(insight_id)
+        if time.monotonic() - started >= settings.analysis_max_seconds:
+            raise AnalysisLimitExceededError(
+                f"Analysis reached its time limit of {settings.analysis_max_seconds:.0f} seconds."
+            )
 
     try:
         result = analysis_service.analyze_document(
-            text,
-            before_provider_call=lambda: renew_lease(session, insight_id, lease_seconds),
+            text or "",
+            before_provider_call=before_provider_call,
+            finished_chunks=finished,
         )
         if not isinstance(result, AnalysisResult):
             raise ProviderInvalidResponseError(
                 "Analysis service returned an unexpected result type."
             )
-        payload = result.model_dump(mode="json")
-    except AnalysisLeaseLostError:
-        # Stop: no further paid call. Recover our own row if nobody has yet.
-        logger.warning(
-            "Analysis lease lost for document_id=%s insight_id=%s", document_id, insight_id
-        )
-        recover_expired_insight(session, insight_id, actor="system:analysis-worker")
-        raise _abandoned_error(session, insight_id) from None
-    except Exception as exc:
-        # Log class name only — do not interpolate exception text (may echo content).
-        logger.exception(
-            "Document analysis failed for document_id=%s insight_id=%s (%s)",
-            document_id,
-            insight_id,
-            exc.__class__.__name__,
-        )
-        failed = _mark_insight_failed(
-            session,
-            insight_id,
-            error_message=_safe_error_message(exc),
-        )
-        if failed is None:
-            raise
-        raise AnalysisExecutionError(
-            failed.error_message or "Analysis failed.",
-            status_code=_http_status_for_exception(exc),
-            insight=failed,
-        ) from exc
-
-    try:
-        # Conditional: never overwrite a row that was recovered meanwhile.
-        written = session.execute(
-            update(Insight)
-            .where(*_processing(insight_id))
-            .values(
-                analysis_status=ANALYSIS_STATUS_COMPLETED,
-                summary=result.executive_summary,
-                result_json=payload,
-                error_message=None,
-                completed_at=datetime.now(),
-                model_name=analysis_service.provider.model_name,
-                provider=analysis_service.provider.provider_name,
-                prompt_version=analysis_service.prompt_version or PROMPT_VERSION,
-            )
-            .execution_options(synchronize_session=False)
-        ).rowcount
-        if written == 1:
-            session.commit()
-        else:
-            session.rollback()
-    except Exception as exc:
-        logger.exception(
-            "Failed to persist completed analysis document_id=%s insight_id=%s (%s)",
-            document_id,
-            insight_id,
-            exc.__class__.__name__,
-        )
-        session.rollback()
-        failed = _mark_insight_failed(
-            session,
-            insight_id,
-            error_message="Failed to persist completed analysis result.",
-        )
-        if failed is None:
-            raise AnalysisExecutionError(
-                "Failed to persist completed analysis result.",
-                status_code=500,
-                insight=insight,
-            ) from exc
-        raise AnalysisExecutionError(
-            failed.error_message or "Failed to persist completed analysis result.",
-            status_code=500,
-            insight=failed,
-        ) from exc
-    if written != 1:
-        logger.warning("Discarded late analysis result for recovered insight_id=%s", insight_id)
-        raise _abandoned_error(session, insight_id)
-    session.expire_all()
-    return session.get(Insight, insight_id)
-
-
-def _mark_insight_failed(
-    session: Session,
-    insight_id: int,
-    *,
-    error_message: str,
-) -> Insight | None:
-    """Best-effort processing -> failed. A recovered row is left untouched."""
-    try:
-        session.execute(
-            update(Insight)
-            .where(*_processing(insight_id))
-            .values(
-                analysis_status=ANALYSIS_STATUS_FAILED,
-                error_message=error_message,
-                completed_at=datetime.now(),
-                result_json=None,
-            )
-            .execution_options(synchronize_session=False)
-        )
+        values = {
+            "analysis_status": ANALYSIS_STATUS_COMPLETED,
+            "summary": result.executive_summary,
+            "result_json": result.model_dump(mode="json"),
+            "error_message": None,
+            "progress_done": Insight.progress_total,
+        }
+    except JobReleased:
+        # A planned shutdown is not a failed attempt.
+        if _requeue(session, insight_id, attempt, attempts=attempt - 1):
+            logger.info("Returned insight_id=%s to the queue for shutdown", insight_id)
         session.commit()
-    except Exception:
-        session.rollback()
-        logger.exception(
-            "Failed to persist failed analysis status for insight_id=%s",
-            insight_id,
-        )
-        return session.get(Insight, insight_id)
-    session.expire_all()
-    return session.get(Insight, insight_id)
+        return
+    except AnalysisLeaseLostError:
+        logger.warning("Stopped insight_id=%s: cancelled or lease lost", insight_id)
+        return
+    except Exception as exc:
+        logger.exception("Document analysis failed insight_id=%s", insight_id)
+        values = {
+            "analysis_status": ANALYSIS_STATUS_FAILED,
+            "error_message": _safe_error_message(exc)
+            + (f" {saved} finished parts are saved. Run it again to continue." if saved else ""),
+        }
+    _finish(session, insight_id, attempt, provider, values)
+
+
+def _finish(session: Session, insight_id: int, attempt: int, provider, values: dict) -> None:
+    """Write the outcome only if this attempt still holds the job."""
+    values |= {
+        "completed_at": datetime.now(),
+        "provider": provider.provider_name,
+        "model_name": provider.model_name,
+        "input_tokens": provider.input_tokens or None,
+        "output_tokens": provider.output_tokens or None,
+    }
+    written = session.execute(
+        update(Insight)
+        .where(*_claimed(insight_id, attempt))
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    session.commit()
+    if written != 1:
+        logger.warning("Discarded late outcome for insight_id=%s", insight_id)
+        return
+    logger.info(
+        "Analysis %s insight_id=%s attempt=%s input_tokens=%s output_tokens=%s",
+        values["analysis_status"],
+        insight_id,
+        attempt,
+        values["input_tokens"],
+        values["output_tokens"],
+    )

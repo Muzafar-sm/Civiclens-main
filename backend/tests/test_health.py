@@ -1,3 +1,8 @@
+import subprocess
+import sys
+from pathlib import Path
+
+
 def test_health_returns_ok(client):
     response = client.get("/health")
 
@@ -5,12 +10,19 @@ def test_health_returns_ok(client):
     assert response.json() == {"status": "healthy"}
 
 
-def test_startup_does_not_load_huggingface_models(client):
-    """The TestClient runs startup. Startup must not call from_pretrained or pipeline()."""
-    import transformers
+def test_app_does_not_import_local_model_libraries():
+    """Analysis uses the provider abstraction; torch must not return to the API image."""
+    code = (
+        "import sys, main;"
+        " sys.exit(any(m in sys.modules for m in ('torch', 'transformers')))"
+    )
+    backend = Path(__file__).resolve().parents[1]
+    assert subprocess.run([sys.executable, "-c", code], cwd=backend).returncode == 0
 
-    transformers.AutoModelForSeq2SeqLM.from_pretrained.assert_not_called()
-    transformers.AutoModelForQuestionAnswering.from_pretrained.assert_not_called()
-    transformers.AutoModelForCausalLM.from_pretrained.assert_not_called()
-    transformers.AutoTokenizer.from_pretrained.assert_not_called()
-    transformers.pipeline.assert_not_called()
+
+def test_readiness_reports_a_database_outage(client, monkeypatch):
+    monkeypatch.setattr("app.database._engine", None)  # restored after the test
+    # conftest points DATABASE_URL at a closed port.
+    response = client.get("/health/ready")
+    assert response.status_code == 503
+    assert response.json()["checks"] == {"database": False, "storage": True}

@@ -8,12 +8,23 @@ from __future__ import annotations
 
 import logging
 import re
+import time
+from collections.abc import Sequence
 
-from app.ai.providers.base import AnalysisProvider, AnalysisRequest, ProviderError
+from app.ai.providers.base import (
+    AnalysisProvider,
+    AnalysisRequest,
+    ProviderError,
+    ProviderTransientError,
+)
 from app.ai.schemas.analysis import AnalysisResult
-from app.ai.services.chunking import TextChunk, chunk_document
 from app.ai.services.consolidation import consolidate_chunk_results
-from app.ai.services.evidence import find_evidence, validate_analysis_evidence
+from app.ai.services.evidence import (
+    add_source_locations,
+    find_evidence,
+    numbers_supported,
+    validate_analysis_evidence,
+)
 from app.ai.services.exceptions import (
     AnalysisConfigurationError,
     AnalysisError,
@@ -22,18 +33,16 @@ from app.ai.services.exceptions import (
     EvidencePolicyError,
     InvalidPreparedTextError,
 )
-from app.ai.services.prompts import (
-    PROMPT_VERSION,
-    build_chunk_analysis_prompt,
-    build_full_document_analysis_prompt,
-    build_summary_consolidation_prompt,
-)
-from app.ai.services.text_preparation import PreparedText, prepare_document_text
+from app.ai.services.planning import AnalysisPlan, chunk_request, plan_analysis
+from app.ai.services.prompts import PROMPT_VERSION, build_summary_consolidation_prompt
 from app.core.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
 # Quoted spans inside a summary that should exist in the document or evidence.
+# Waits before repeating one call the provider rejected with 429 or 5xx.
+_TRANSIENT_RETRY_DELAYS = (5, 20)
+
 _SUMMARY_QUOTES = re.compile(r'"([^"\n]{3,})"')
 
 
@@ -50,6 +59,8 @@ class DocumentAnalysisService:
         self._provider = provider
         self._settings = settings or get_settings()
         self._before_provider_call = None
+        self._chunk_results: list[AnalysisResult] = []
+        self._calls_total = 0
         self._validate_settings()
 
     @property
@@ -91,51 +102,55 @@ class DocumentAnalysisService:
                 "ANALYSIS_CHARS_PER_TOKEN must be greater than 0"
             )
 
-    def analyze_document(self, text: str, *, before_provider_call=None) -> AnalysisResult:
+    def analyze_document(
+        self,
+        text: str,
+        *,
+        before_provider_call=None,
+        finished_chunks: Sequence[AnalysisResult] = (),
+    ) -> AnalysisResult:
         """Run the full analysis pipeline and return a validated result.
 
-        ``before_provider_call`` runs before every paid provider call; if it
-        raises, analysis stops and no further call is made (lease renewal).
+        ``before_provider_call(done, total, results)`` runs before every paid
+        provider call; if it raises, analysis stops and no further call is made
+        (lease renewal, progress, cancellation). ``results`` holds the validated
+        chunk results so far. Passing them back as ``finished_chunks``, with the
+        same text and settings, continues from there without repeating calls.
         """
         self._before_provider_call = before_provider_call
         try:
-            return self._analyze(text)
+            plan = plan_analysis(text, self._settings)
+            self._chunk_results = list(finished_chunks)[: len(plan.chunks)]
+            self._calls_total = plan.provider_calls
+            if len(plan.chunks) == 1:
+                result = self._analyze_single_chunk(plan)
+            else:
+                result = self._analyze_multi_chunk(plan)
+            return add_source_locations(text, result)
         finally:
             self._before_provider_call = None
 
-    def _analyze(self, text: str) -> AnalysisResult:
-        prepared = prepare_document_text(
-            text,
-            chars_per_token=self._settings.analysis_chars_per_token,
-        )
-        chunks = chunk_document(
-            prepared.text,
-            chunk_size=self._settings.analysis_chunk_size,
-            chunk_overlap=self._settings.analysis_chunk_overlap,
-            max_chunks=self._settings.analysis_max_chunks,
-        )
-        self._enforce_provider_budget(len(chunks))
+    def _call_provider(self, request: AnalysisRequest) -> AnalysisResult:
+        for delay in (*_TRANSIENT_RETRY_DELAYS, None):
+            # Outside the try: its errors (e.g. lease lost) must propagate unchanged.
+            if self._before_provider_call is not None:
+                self._before_provider_call(
+                    len(self._chunk_results), self._calls_total, self._chunk_results
+                )
+            try:
+                result = self._call_once(request)
+            except ProviderTransientError as exc:
+                if delay is None:
+                    raise
+                logger.warning("%s Retrying this call in %ss.", exc, delay)
+                time.sleep(delay)
+            else:
+                return result
+        raise AssertionError("unreachable")
 
-        if len(chunks) == 1:
-            return self._analyze_single_chunk(prepared, chunks[0])
-        return self._analyze_multi_chunk(prepared, chunks)
-
-    def _enforce_provider_budget(self, chunk_count: int) -> None:
-        # Single-chunk path: 1 call. Multi-chunk: N chunk calls + 1 summary.
-        required = 1 if chunk_count == 1 else chunk_count + 1
-        limit = self._settings.analysis_max_provider_calls
-        if required > limit:
-            raise AnalysisLimitExceededError(
-                f"Analysis would require {required} provider calls but "
-                f"ANALYSIS_MAX_PROVIDER_CALLS is {limit}."
-            )
-
-    def _call_provider(self, prompt: str) -> AnalysisResult:
-        # Outside the try: its errors (e.g. lease lost) must propagate unchanged.
-        if self._before_provider_call is not None:
-            self._before_provider_call()
+    def _call_once(self, request: AnalysisRequest) -> AnalysisResult:
         try:
-            return self._provider.analyze(AnalysisRequest(text=prompt))
+            return self._provider.analyze(request)
         except ProviderError:
             raise
         except AnalysisError:
@@ -144,32 +159,19 @@ class DocumentAnalysisService:
             logger.exception("Unexpected provider failure during analysis")
             raise AnalysisError("Analysis provider failed unexpectedly.") from exc
 
-    def _analyze_single_chunk(
-        self, prepared: PreparedText, chunk: TextChunk
-    ) -> AnalysisResult:
-        prompt = build_full_document_analysis_prompt(document_text=chunk.text)
-        raw = self._call_provider(prompt)
-        validated = validate_analysis_evidence(prepared.text, raw)
-        result = validated.result
-        self._validate_summary_quotes(prepared.text, result)
+    def _analyze_single_chunk(self, plan: AnalysisPlan) -> AnalysisResult:
+        raw = self._call_provider(chunk_request(plan.chunks, 0))
+        result = validate_analysis_evidence(plan.prepared.text, raw).result
+        self._validate_summary(plan.prepared.text, result)
         return result
 
-    def _analyze_multi_chunk(
-        self, prepared: PreparedText, chunks: list[TextChunk]
-    ) -> AnalysisResult:
-        chunk_results: list[AnalysisResult] = []
-        for chunk in chunks:
-            prompt = build_chunk_analysis_prompt(
-                chunk_text=chunk.text,
-                chunk_index=chunk.chunk_index,
-                chunk_count=len(chunks),
-                section_heading=chunk.section_heading,
-            )
-            raw = self._call_provider(prompt)
-            validated_chunk = validate_analysis_evidence(prepared.text, raw)
-            chunk_results.append(validated_chunk.result)
+    def _analyze_multi_chunk(self, plan: AnalysisPlan) -> AnalysisResult:
+        prepared = plan.prepared
+        for index in range(len(self._chunk_results), len(plan.chunks)):
+            raw = self._call_provider(chunk_request(plan.chunks, index))
+            self._chunk_results.append(validate_analysis_evidence(prepared.text, raw).result)
 
-        consolidated = consolidate_chunk_results(chunk_results)
+        consolidated = consolidate_chunk_results(self._chunk_results)
         # Evidence already filtered per chunk against full prepared text;
         # re-validate the merged result for safety.
         validated = validate_analysis_evidence(prepared.text, consolidated)
@@ -178,7 +180,7 @@ class DocumentAnalysisService:
         summary_prompt = build_summary_consolidation_prompt(
             validated=merged,
             document_word_count=prepared.word_count,
-            chunk_count=len(chunks),
+            chunk_count=len(plan.chunks),
         )
         summary_raw = self._call_provider(summary_prompt)
         executive_summary = summary_raw.executive_summary.strip()
@@ -194,7 +196,7 @@ class DocumentAnalysisService:
             important_dates_and_figures=list(merged.important_dates_and_figures),
             topics=list(merged.topics),
         )
-        self._validate_summary_quotes(prepared.text, final)
+        self._validate_summary(prepared.text, final)
         # Final pass: findings must still be evidence-backed.
         final_validated = validate_analysis_evidence(prepared.text, final)
         if final_validated.dropped_findings or final_validated.dropped_dates_and_figures:
@@ -203,14 +205,19 @@ class DocumentAnalysisService:
             )
         return final_validated.result
 
-    def _validate_summary_quotes(
+    def _validate_summary(
         self, prepared_text: str, result: AnalysisResult
     ) -> None:
-        """Reject summaries that include unverifiable quoted spans.
+        """Reject summaries with a quotation or number the document lacks.
 
-        Unquoted claims are not semantically verified; quote checks only
-        confirm that cited text exists in the document.
+        Other claims are not verified: these checks only confirm that cited
+        text and figures exist somewhere in the document.
         """
+        if not numbers_supported(result.executive_summary, prepared_text):
+            raise EvidencePolicyError(
+                "Executive summary contains a number that is not present in the "
+                "document text."
+            )
         for quote in _SUMMARY_QUOTES.findall(result.executive_summary):
             match = find_evidence(prepared_text, quote)
             if not match.verified:

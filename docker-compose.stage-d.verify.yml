@@ -8,16 +8,9 @@ services:
     ports: !override
       - "55433:5432"
 
-  redis:
-    ports: !override
-      - "56379:6379"
-
   backend:
     ports: !override
       - "18000:8000"
 
   frontend:
-    profiles: ["full-stack"]
-
-  mlflow:
     profiles: ["full-stack"]

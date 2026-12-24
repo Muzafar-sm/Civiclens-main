@@ -1,15 +1,14 @@
-import logging
-
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.ai.models import ai_models
-from app.api import analysis, auth, document
+from app.api import analysis, auth, document, search
 from app.core.config import get_settings
+from app.core.logging import RequestLogMiddleware, configure_logging
+from app.services.health import check_dependencies
 
 settings = get_settings()
-logging.basicConfig(level=getattr(logging, settings.log_level))
+configure_logging(settings.log_level)
 
 _is_production = settings.environment == "production"
 
@@ -33,11 +32,9 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-CSRF-Token"],
 )
 
-# Initialize AI models
-@app.on_event("startup")
-async def startup_event():
-    ai_models.initialize_models()
-    
+app.add_middleware(RequestLogMiddleware)
+
+
 @app.get("/")
 async def root():
     return {"message": "CivicLens API is running", "status": "healthy"}
@@ -53,13 +50,26 @@ async def not_found_exception_handler(request, exc):
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(document.router, prefix="/api/documents", tags=["documents"])
 app.include_router(analysis.router, prefix="/api/documents", tags=["analysis"])
+app.include_router(search.router, prefix="/api/search", tags=["search"])
 
 @app.get("/health")
 async def health_check() -> JSONResponse:
+    """The process is up. Restart it only when this fails."""
     return JSONResponse(
         content={"status": "healthy"},
         status_code=200
     )
+
+@app.get("/health/ready")
+def readiness_check() -> JSONResponse:
+    """The database and document storage can be used."""
+    checks = check_dependencies()
+    ok = all(checks.values())
+    return JSONResponse(
+        content={"status": "ready" if ok else "unavailable", "checks": checks},
+        status_code=200 if ok else 503,
+    )
+
 
 if __name__ == "__main__":
     import uvicorn

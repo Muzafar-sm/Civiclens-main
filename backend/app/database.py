@@ -24,7 +24,12 @@ def get_engine():
             raise RuntimeError(
                 "DATABASE_URL is not set. CivicLens will not fall back to a default database."
             )
-        _engine = create_engine(url)
+        _engine = create_engine(
+            url,
+            pool_pre_ping=True,
+            # Statement parameters include document text; keep them out of errors.
+            hide_parameters=True,
+        )
     return _engine
 
 

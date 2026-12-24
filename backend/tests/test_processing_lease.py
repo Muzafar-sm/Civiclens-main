@@ -18,7 +18,13 @@ from app.services.document_analysis import (
     recover_expired_insight,
     renew_lease,
 )
-from tests.test_analysis_api import FakeProvider, _clear_provider_override, _override_provider
+from tests.test_analysis_api import (
+    FakeProvider,
+    _clear_provider_override,
+    _override_provider,
+    post_analyze,
+    work,
+)
 
 LEASE = 300
 PARAGRAPH = "The council approved the library hours for evenings. "
@@ -55,7 +61,7 @@ def _upload(client, text: str = PARAGRAPH) -> int:
 def _analyze(client, doc_id, provider):
     _override_provider(provider)
     try:
-        return client.post(f"/api/documents/{doc_id}/analyze")
+        return post_analyze(client, doc_id)
     finally:
         _clear_provider_override()
 
@@ -102,7 +108,7 @@ def test_lease_created_and_renewed_before_every_provider_call(
     provider = FakeProvider(on_analyze=on_call)
     response = _analyze(client, doc_id, provider)
 
-    assert response.status_code == 201, response.text
+    assert response.status_code == 200, response.text
     assert provider.calls >= 3  # multi-chunk: chunks + summary
     assert len(leases) == provider.calls
     assert leases == sorted(leases) and len(set(leases)) == len(leases)
@@ -121,7 +127,7 @@ def test_slow_but_live_analysis_is_never_recovered(client, small_chunks, db_cloc
     provider = FakeProvider(on_analyze=on_call)
     response = _analyze(client, doc_id, provider)
 
-    assert response.status_code == 201, response.text
+    assert response.status_code == 200, response.text
     assert response.json()["analysis_status"] == "completed"
     assert provider.calls * (LEASE - 100) > LEASE * 2
     assert attempts and not any(attempts)
@@ -135,7 +141,7 @@ def test_expired_lease_cannot_be_renewed(client, db_session, db_clock):
     db_clock.advance(6)
 
     with pytest.raises(AnalysisLeaseLostError):
-        renew_lease(db_session, insight_id, LEASE)
+        renew_lease(db_session, insight_id, LEASE, attempt=0)
     row = _row(db_session, insight_id)
     assert row.analysis_status == "processing"
     assert row.lease_expires_at <= db_clock.now()  # unchanged, still expired
@@ -145,14 +151,14 @@ def test_unleased_row_cannot_be_renewed(client, db_session):
     doc_id = _upload(client)
     insight_id = _processing_row(db_session, doc_id, None)
     with pytest.raises(AnalysisLeaseLostError):
-        renew_lease(db_session, insight_id, LEASE)
+        renew_lease(db_session, insight_id, LEASE, attempt=0)
     assert _row(db_session, insight_id).lease_expires_at is None
 
 
 def test_live_lease_can_be_renewed(client, db_session, db_clock):
     doc_id = _upload(client)
     insight_id = _processing_row(db_session, doc_id, db_clock.now() + timedelta(seconds=5))
-    renew_lease(db_session, insight_id, LEASE)
+    renew_lease(db_session, insight_id, LEASE, attempt=0)
     remaining = (_row(db_session, insight_id).lease_expires_at - db_clock.now()).total_seconds()
     assert LEASE - 5 < remaining <= LEASE
 
@@ -164,18 +170,25 @@ def test_worker_stops_after_lease_expires_mid_run(client, small_chunks, db_clock
         db_clock.advance(LEASE + 1)  # this call outlives the lease
 
     provider = FakeProvider(on_analyze=on_call)
-    response = _analyze(client, doc_id, provider)
+    insight_id = _analyze(client, doc_id, provider).json()["id"]
 
     assert provider.calls == 1  # no further paid call after the lease is lost
-    assert response.status_code == 409
-    detail = response.json()["detail"]
-    assert detail["code"] == "analysis_abandoned"
-    row = _row(db_session, detail["insight_id"])
+    assert _row(db_session, insight_id).analysis_status == "processing"
+
+    # The next worker iteration requeues the job and spends its last attempt.
+    work(provider)
+    assert provider.calls == 2
+    assert _row(db_session, insight_id).attempts == 2
+    assert len(_audits(db_session, "insight.requeue_abandoned")) == 1
+
+    # Attempts are used up: failed for good, with no further paid call.
+    assert work(provider) is False
+    assert provider.calls == 2
+    row = _row(db_session, insight_id)
     assert row.analysis_status == "failed"
     assert row.error_message == ABANDONED_MESSAGE
     assert row.result_json is None
-    events = _audits(db_session)
-    assert [e.actor for e in events] == ["system:analysis-worker"]
+    assert [e.actor for e in _audits(db_session)] == ["system:analysis-worker"]
 
 
 # --- recovery winning while a call is in flight ---------------------------------
@@ -194,9 +207,7 @@ def test_recovery_during_final_call_discards_late_result(client, db_clock, db_se
     response = _analyze(client, doc_id, provider)
 
     assert won == [True]
-    assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "analysis_abandoned"
-    row = _row(db_session, response.json()["detail"]["insight_id"])
+    row = _row(db_session, response.json()["id"])
     assert row.analysis_status == "failed"  # never overwritten to completed
     assert row.result_json is None and row.summary is None
     assert [e.actor for e in _audits(db_session)] == ["cli:ops"]  # winner only
@@ -214,7 +225,7 @@ def test_recovery_mid_run_stops_further_calls(client, small_chunks, db_clock, ot
     provider = FakeProvider(on_analyze=on_call)
     response = _analyze(client, doc_id, provider)
     assert provider.calls == 1
-    assert response.status_code == 409
+    assert response.json()["analysis_status"] == "failed"
     assert len(_audits(other_session)) == 1
 
 
@@ -230,7 +241,7 @@ def test_late_failure_does_not_overwrite_recovered_row(client, db_clock, db_sess
 
     provider = FakeProvider(error=ProviderRequestError("boom"), on_analyze=on_call)
     response = _analyze(client, doc_id, provider)
-    insight_id = response.json()["detail"]["insight_id"]
+    insight_id = response.json()["id"]
     assert _row(db_session, insight_id).error_message == ABANDONED_MESSAGE
 
 
@@ -244,7 +255,7 @@ def test_expired_lease_recovered_by_next_analyze(client, db_session, db_clock):
     provider = FakeProvider()
     response = _analyze(client, doc_id, provider)
 
-    assert response.status_code == 201, response.text
+    assert response.status_code == 200, response.text
     assert response.json()["id"] != stale_id
     stale = _row(db_session, stale_id)
     assert stale.analysis_status == "failed"
@@ -305,35 +316,30 @@ def test_recovery_never_touches_non_processing_or_other_rows(client, db_session,
     assert len(_audits(db_session)) == 1
 
 
-def test_failed_final_writes_leave_leased_row_that_is_later_recovered(
+def test_job_survives_a_database_failure_at_completion(
     client, db_session, db_clock, monkeypatch
 ):
-    """Completion commit and fail-mark commit both fail (DB trouble)."""
+    """The completion commit fails: the job stays leased and is run again later."""
     from sqlalchemy.orm import Session
 
     doc_id = _upload(client)
     real_commit = Session.commit
-    state = {"n": 0}
 
-    def flaky(self):
-        state["n"] += 1
-        if state["n"] >= 3:  # 1 insert, 2 renewal, 3+ completion and fail-mark
-            raise RuntimeError("database unavailable")
-        return real_commit(self)
+    def fail_after_call(_request):
+        monkeypatch.setattr(
+            Session, "commit", lambda self: (_ for _ in ()).throw(RuntimeError("db down"))
+        )
 
-    monkeypatch.setattr(Session, "commit", flaky)
-    response = _analyze(client, doc_id, FakeProvider())
+    with pytest.raises(RuntimeError):
+        _analyze(client, doc_id, FakeProvider(on_analyze=fail_after_call))
     monkeypatch.setattr(Session, "commit", real_commit)
-    assert response.status_code == 500
+    db_session.rollback()
 
     row = db_session.query(Insight).filter_by(document_id=doc_id).one()
-    assert _row(db_session, row.id).analysis_status == "processing"
-    assert _row(db_session, row.id).lease_expires_at is not None
-
+    assert row.analysis_status == "processing" and row.lease_expires_at is not None
     db_clock.advance(LEASE + 1)
-    retry = _analyze(client, doc_id, FakeProvider())
-    assert retry.status_code == 201, retry.text
-    assert _row(db_session, row.id).error_message == ABANDONED_MESSAGE
+    assert work(FakeProvider())
+    assert _row(db_session, row.id).analysis_status == "completed"
 
 
 def test_audit_event_rolls_back_with_failed_recovery_commit(

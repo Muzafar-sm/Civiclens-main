@@ -31,7 +31,7 @@ DB = "civiclens_1d6_verify"
 USER = "civiclens_verify"
 URL = f"postgresql://{USER}@127.0.0.1:{PORT}/{DB}"
 PRE = "add_insights_processing_unique"
-HEAD = "add_insight_processing_lease"
+HEAD = "add_document_chunks"
 OWNERSHIP = "add_users_sessions_ownership"
 
 
@@ -372,12 +372,13 @@ def verify_stage4(cur, Session, alice_id, legacy_ids) -> None:
     from app.models import AuditEvent, Document, Insight
     from app.models.types import db_now_plus
     from app.services.document_analysis import (
-        AnalysisExecutionError,
         AnalysisLeaseLostError,
         list_stale_insights,
         recover_expired_insight,
         renew_lease,
-        run_document_analysis,
+        claim_next_insight,
+        execute_insight,
+        request_analysis,
     )
 
     text = "The council approved the library hours for evenings."
@@ -434,7 +435,7 @@ def verify_stage4(cur, Session, alice_id, legacy_ids) -> None:
         check(pre_id in {r.id for r in list_stale_insights(db, include_unleased=True)},
               "pre-lease row listed only with include_unleased")
         try:
-            renew_lease(db, pre_id, 300)
+            renew_lease(db, pre_id, 300, attempt=0)
             raise AssertionError("NULL lease renewed")
         except AnalysisLeaseLostError:
             check(True, "NULL lease cannot be renewed")
@@ -456,7 +457,7 @@ def verify_stage4(cur, Session, alice_id, legacy_ids) -> None:
     remaining = float(cur.fetchone()[0])
     check(298 < remaining <= 300, f"lease set from statement_timestamp() (+{remaining:.1f}s)")
     with Session() as db:
-        renew_lease(db, live_id, 300)
+        renew_lease(db, live_id, 300, attempt=0)
     check(True, "live lease renewed on PostgreSQL")
 
     print("\n== Stage 4: expired lease cannot be renewed (regression)")
@@ -468,7 +469,7 @@ def verify_stage4(cur, Session, alice_id, legacy_ids) -> None:
     expired_at = cur.fetchone()[0]
     with Session() as db:
         try:
-            renew_lease(db, live_id, 300)
+            renew_lease(db, live_id, 300, attempt=0)
             raise AssertionError("expired lease was renewed")
         except AnalysisLeaseLostError:
             pass
@@ -510,7 +511,7 @@ def verify_stage4(cur, Session, alice_id, legacy_ids) -> None:
                 gate.wait()
                 time.sleep(random.uniform(0, 0.08))
                 try:
-                    renew_lease(db, insight_id, 300)
+                    renew_lease(db, insight_id, 300, attempt=0)
                     outcome["renewed"] = True
                 except AnalysisLeaseLostError:
                     outcome["renewed"] = False
@@ -577,13 +578,12 @@ def verify_stage4(cur, Session, alice_id, legacy_ids) -> None:
 
         def worker():
             with Session() as db:
-                try:
-                    row = run_document_analysis(
-                        db, doc_id, DocumentAnalysisService(provider, settings), owner_id=alice_id
-                    )
-                    result["worker"] = ("completed", row.id)
-                except AnalysisExecutionError as exc:
-                    result["worker"] = (exc.code, exc.insight.id)
+                insight_id = request_analysis(db, doc_id, owner_id=alice_id).id
+                claimed = claim_next_insight(db)
+                assert claimed.id == insight_id
+                execute_insight(db, claimed, DocumentAnalysisService(provider, settings))
+                db.expire_all()
+                result["worker"] = (db.get(Insight, insight_id).analysis_status, insight_id)
 
         def recoverer():
             provider.in_call.wait(10)
@@ -624,7 +624,7 @@ def verify_stage4(cur, Session, alice_id, legacy_ids) -> None:
             assert audits(insight_id) == 0
             tally["completed"] += 1
         else:
-            assert kind == "analysis_abandoned" and result["recovered"]
+            assert kind == "failed" and result["recovered"]
             assert status == "failed" and not has_result and audits(insight_id) == 1
             tally["abandoned"] += 1
     check(tally["abandoned"] >= 5, "recovery-wins path exercised (late result discarded)")
@@ -648,7 +648,7 @@ def main() -> int:
         print("+ pg_ctl start (port", PORT, ")")
         subprocess.run(
             [str(pg_bin / "pg_ctl"), "-D", str(data), "-l", str(log), "-w", "-t", "60",
-             "-o", f"-p {PORT} -c listen_addresses=127.0.0.1", "start"],
+             "-o", f"-p {PORT} -c listen_addresses=127.0.0.1 -c unix_socket_directories=", "start"],
             check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, timeout=120,
         )

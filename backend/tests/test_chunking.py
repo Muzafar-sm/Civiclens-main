@@ -88,3 +88,11 @@ def test_offsets_refer_to_prepared_text():
     chunks = chunk_document(text, chunk_size=80, chunk_overlap=20, max_chunks=20)
     for chunk in chunks:
         assert text[chunk.start_offset : chunk.end_offset] == chunk.text
+
+
+def test_early_line_break_does_not_multiply_chunks():
+    """Each chunk is a paid call. This text once gave 44 chunks instead of 4."""
+    text = "A heading of forty characters or so here\n" + "The committee approved the works. " * 400
+    chunks = chunk_document(text, chunk_size=4000, chunk_overlap=400, max_chunks=40)
+    assert len(chunks) == 4
+    assert all(len(chunk.text) > 1000 for chunk in chunks)

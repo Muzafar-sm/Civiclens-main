@@ -85,15 +85,122 @@ async function raiseForStatus(response: Response, fallback: string): Promise<nev
   throw new ApiError(userFacingDetail(detail, fallback), response.status, detail);
 }
 
+export interface SessionUser {
+  id: number;
+  email: string;
+}
+
+interface SessionPayload {
+  user: SessionUser;
+  csrf_token: string;
+}
+
+// In memory only. The session itself lives in an HttpOnly cookie that
+// JavaScript cannot read; neither value is ever put in web storage.
+let csrfToken: string | null = null;
+let sessionUserId: number | null = null;
+let sessionListener: ((user: SessionUser | null) => void) | null = null;
+
+/** Called with the user when the session changes, or null when it is lost. */
+export function onSessionChange(
+  listener: (user: SessionUser | null) => void
+): () => void {
+  sessionListener = listener;
+  return () => {
+    if (sessionListener === listener) sessionListener = null;
+  };
+}
+
+function storeSession(session: SessionPayload | null): void {
+  csrfToken = session?.csrf_token ?? null;
+  sessionUserId = session?.user.id ?? null;
+}
+
+async function send(
+  path: string,
+  init: RequestInit,
+  fallbackError: string
+): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (init.method !== "GET" && csrfToken) {
+    headers.set("X-CSRF-Token", csrfToken);
+  }
+  const response = await fetch(`${getApiBaseUrl()}${path}`, {
+    ...init,
+    headers,
+    credentials: "include",
+  });
+  if (response.ok) return response;
+  try {
+    return await raiseForStatus(response, fallbackError);
+  } catch (err) {
+    if (err instanceof ApiError && err.code === "session_required") {
+      storeSession(null);
+      sessionListener?.(null);
+    }
+    throw err;
+  }
+}
+
+/** Every API call goes through here: cookie, CSRF header and session loss. */
+async function request(
+  path: string,
+  init: RequestInit,
+  fallbackError: string
+): Promise<Response> {
+  try {
+    return await send(path, init, fallbackError);
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.code !== "csrf_invalid") throw err;
+    // The token is missing or belongs to a session replaced in another tab.
+    // Refresh once, but never repeat the action as a different user.
+    const previousUserId = sessionUserId;
+    const user = await fetchSession();
+    if (previousUserId !== null && user.id !== previousUserId) {
+      sessionListener?.(user);
+      throw err;
+    }
+    return send(path, init, fallbackError);
+  }
+}
+
+export async function fetchSession(): Promise<SessionUser> {
+  const response = await send(
+    "/api/auth/session",
+    { method: "GET" },
+    "Failed to load session"
+  );
+  const session = (await response.json()) as SessionPayload;
+  storeSession(session);
+  return session.user;
+}
+
+export async function login(email: string, password: string): Promise<SessionUser> {
+  const response = await send(
+    "/api/auth/login",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    },
+    "Failed to sign in"
+  );
+  const session = (await response.json()) as SessionPayload;
+  storeSession(session);
+  return session.user;
+}
+
+export async function logout(): Promise<void> {
+  await request("/api/auth/logout", { method: "POST" }, "Failed to sign out");
+  storeSession(null);
+}
+
 async function requestJson<T>(
   path: string,
-  init?: RequestInit,
+  init: RequestInit = { method: "GET" },
   fallbackError = "Request failed"
 ): Promise<T> {
-  const response = await fetch(`${getApiBaseUrl()}${path}`, init);
-  if (!response.ok) {
-    await raiseForStatus(response, fallbackError);
-  }
+  const response = await request(path, init, fallbackError);
   if (response.status === 204) {
     return undefined as T;
   }
@@ -146,12 +253,23 @@ export async function deleteDocument(id: number): Promise<void> {
   );
 }
 
-/** Explicit synchronous AI analysis. Creates a new Insight each call. */
+/** Queues an analysis and returns at once. Poll getDocumentInsight for the result. */
 export async function analyzeDocument(id: number): Promise<InsightDetail> {
   return requestJson<InsightDetail>(
     `/api/documents/${id}/analyze`,
     { method: "POST" },
     "Failed to analyse document"
+  );
+}
+
+export async function cancelAnalysis(
+  documentId: number,
+  insightId: number
+): Promise<InsightDetail> {
+  return requestJson<InsightDetail>(
+    `/api/documents/${documentId}/insights/${insightId}/cancel`,
+    { method: "POST" },
+    "Failed to cancel analysis"
   );
 }
 
@@ -172,17 +290,16 @@ export async function listDocumentInsights(
 export async function getLatestDocumentInsight(
   id: number
 ): Promise<InsightDetail | null> {
-  const response = await fetch(
-    `${getApiBaseUrl()}/api/documents/${id}/insights/latest`,
-    { method: "GET" }
-  );
-  if (response.status === 404) {
-    return null;
+  try {
+    return await requestJson<InsightDetail>(
+      `/api/documents/${id}/insights/latest`,
+      { method: "GET" },
+      "Failed to load latest analysis"
+    );
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
   }
-  if (!response.ok) {
-    await raiseForStatus(response, "Failed to load latest analysis");
-  }
-  return (await response.json()) as InsightDetail;
 }
 
 export async function getDocumentInsight(

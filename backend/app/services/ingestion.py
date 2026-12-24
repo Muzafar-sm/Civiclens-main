@@ -12,14 +12,17 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
+from app.auth.audit import record_event
 from app.core.config import get_settings
 from app.models import Document, Insight
+from app.models.types import db_now
 from app.services.access import get_owned_document, owned_documents, require_owner_id
 from app.services.extraction import extract_document
+from app.services.indexing import index_document
 from app.storage.local import LocalStorage, build_storage_key
 
 logger = logging.getLogger(__name__)
@@ -43,7 +46,7 @@ class DocumentValidationError(Exception):
 
 
 class DocumentConflictError(Exception):
-    """Raised when a document cannot be deleted due to dependent rows."""
+    """Raised when a document cannot be deleted while an analysis is running."""
 
     def __init__(self, message: str) -> None:
         super().__init__(message)
@@ -115,6 +118,18 @@ def ingest_upload(
     if existing_id is not None:
         raise DuplicateDocumentError(existing_id)
 
+    stored = session.execute(
+        select(func.coalesce(func.sum(Document.byte_size), 0)).where(
+            Document.owner_id == owner_id
+        )
+    ).scalar_one()
+    # shortcut: parallel uploads can pass this check together and overshoot by a
+    # few files; lock the user row if the limit must become exact.
+    if stored + len(data) > get_settings().max_storage_bytes_per_user:
+        raise DocumentValidationError(
+            "Your storage is full. Delete documents to free space.", status_code=413
+        )
+
     storage = storage or get_storage()
     storage_key = build_storage_key(filename)
     storage.put(storage_key, data)
@@ -177,6 +192,8 @@ def ingest_upload(
         document.status = "failed"
         document.error_message = extraction.error_message
 
+    index_document(session, document)
+
     # Original bytes remain in storage for needs_ocr and failed.
     session.commit()
     session.refresh(document)
@@ -195,7 +212,10 @@ def _owned_duplicate_id(session: Session, owner_id: int, content_hash: str) -> i
 def list_documents(session: Session, owner_id: int) -> list[Document]:
     return list(
         session.execute(
-            owned_documents(owner_id).order_by(
+            owned_documents(owner_id)
+            # The text can be megabytes per row and the listing never shows it.
+            .options(defer(Document.raw_text, raiseload=True))
+            .order_by(
                 Document.ingested_at.desc(), Document.id.desc()
             )
         ).scalars()
@@ -213,16 +233,21 @@ def delete_document(
     owner_id: int,
     storage: LocalStorage | None = None,
 ) -> None:
+    """Permanently delete the document, its analyses and its stored file."""
     document = get_owned_document(session, document_id, owner_id, for_update=True)
     if document is None:
         raise LookupError(document_id)
 
-    insight_count = (
-        session.query(Insight).filter(Insight.document_id == document_id).count()
-    )
-    if insight_count:
+    running = session.execute(
+        select(Insight.id).where(
+            Insight.document_id == document_id,
+            Insight.analysis_status == "processing",
+            Insight.lease_expires_at > db_now(),
+        )
+    ).first()
+    if running is not None:
         raise DocumentConflictError(
-            f"Document {document_id} has {insight_count} dependent insight(s)."
+            "An analysis of this document is running. Wait for it to finish, then delete."
         )
 
     storage = storage or get_storage()
@@ -231,7 +256,25 @@ def delete_document(
     # Commit the row removal first. Deleting storage beforehand can leave a
     # database row that points at a missing object if the commit fails.
     try:
-        session.delete(document)
+        removed = session.execute(
+            delete(Insight)
+            .where(Insight.document_id == document_id)
+            .execution_options(synchronize_session=False)
+        ).rowcount
+        # The relationship would otherwise try to null out the deleted insights.
+        session.execute(
+            delete(Document)
+            .where(Document.id == document_id)
+            .execution_options(synchronize_session=False)
+        )
+        record_event(
+            session,
+            actor=f"user:{owner_id}",
+            action="document.delete",
+            target_type="document",
+            target_id=document_id,
+            details={"insights_deleted": removed},
+        )
         session.commit()
     except Exception:
         session.rollback()

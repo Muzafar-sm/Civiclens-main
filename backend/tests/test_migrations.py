@@ -42,7 +42,11 @@ def test_revision_chain_ends_at_users_sessions_ownership():
     ownership = script.get_revision("add_users_sessions_ownership")
     lease = script.get_revision("add_insight_processing_lease")
 
-    assert script.get_current_head() == "add_insight_processing_lease"
+    queue = script.get_revision("add_insight_job_queue")
+    chunks = script.get_revision("add_document_chunks")
+    assert script.get_current_head() == "add_document_chunks"
+    assert chunks.down_revision == "add_insight_job_queue"
+    assert queue.down_revision == "add_insight_processing_lease"
     assert lease is not None
     assert lease.down_revision == "add_users_sessions_ownership"
     assert ownership is not None
@@ -127,7 +131,10 @@ def test_offline_upgrade_sql_includes_baseline_ingestion_and_insight_analysis():
     # Pre-1D.6 revisions never cascade. 1D.6 adds exactly two FK actions.
     before_ownership = normalized.split("add_users_sessions_ownership")[0]
     assert "ON DELETE" not in before_ownership
-    assert normalized.count("ON DELETE CASCADE") == 1
+    # Only sessions go with their user, and search passages with their document.
+    assert normalized.count("ON DELETE CASCADE") == 2
+    assert "REFERENCES users (id) ON DELETE CASCADE" in normalized
+    assert "REFERENCES documents (id, owner_id) ON DELETE CASCADE ON UPDATE CASCADE" in normalized
     assert normalized.count("ON DELETE RESTRICT") == 1
     for name in _FORBIDDEN_OBJECTS:
         assert f"CREATE TABLE {name}" not in normalized

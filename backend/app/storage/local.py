@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +15,8 @@ _UNSAFE_CHARS = re.compile(r"[^\w.\-]+", re.UNICODE)
 
 def sanitize_filename(original: str | None) -> str:
     """Return a single path segment safe for use inside a storage key."""
-    name = Path(original or "").name.strip()
+    # Windows rules split on both "/" and "\\", whatever system this runs on.
+    name = PureWindowsPath(original or "").name.strip()
     name = name.replace("\x00", "")
     if name in {"", ".", ".."}:
         return "document"
@@ -35,8 +36,7 @@ def build_pipeline_storage_key(original_filename: str | None) -> str:
 
     The object is UTF-8 extracted text, not the original source file.
     """
-    stem = Path(original_filename or "").name
-    stem = Path(stem).stem if stem else "document"
+    stem = PureWindowsPath(original_filename or "").stem or "document"
     return f"pipeline/{uuid.uuid4()}/{sanitize_filename(stem)}.txt"
 
 
