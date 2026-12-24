@@ -19,7 +19,8 @@ Check afterwards:
 1. `https://DOMAIN` loads and `https://DOMAIN/health/ready` returns the website's 404 page, not health data.
 2. Sign in, upload a document, run an analysis, delete the document.
 3. `docker compose ... ps` shows backend and workers as healthy.
-4. Run `deploy/backup.sh` and restore it on another machine.
+4. Set up the [scheduled backups and alerts](OPERATIONS.md#set-up-alerts-and-backups), and restore one backup on another machine.
+5. Read the privacy policy, terms and disclaimer pages as the responsible organisation. They are drafts, not legal advice.
 
 ## Updates and rollback
 

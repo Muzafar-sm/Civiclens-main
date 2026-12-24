@@ -1,106 +1,82 @@
-"use client";
-import React from 'react';
 import Navbar from '../../../components/Navbar';
 import Footer from '../../../components/Footer';
 
-const PrivacyPage: React.FC = () => {
+// Each statement describes what the software does. Update it with the software.
+const SECTIONS = [
+  {
+    heading: 'What this covers',
+    text: 'CivicLens analyses documents that you upload. This page describes what the software stores and where it is sent. The organisation that runs this server is responsible for your data; the administrator who created your account can tell you who that is.',
+    items: [],
+  },
+  {
+    heading: 'What is stored',
+    text: '',
+    items: [
+      'Your email address, and your password as a one-way hash.',
+      'The documents you upload, their extracted text, analyses, questions and answers.',
+      'A record of sign-ins, uploads for analysis, questions, deletions and account changes, without the text of documents or questions.',
+      'The browser description sent with each sign-in, kept with the session.',
+      'After failed sign-ins, a scrambled form of the network address and email, used to block password guessing.',
+    ],
+  },
+  {
+    heading: 'What is sent to OpenAI',
+    text: 'Uploading, reading and searching documents sends nothing to other companies. Two actions do:',
+    items: [
+      'Running an analysis sends the full extracted text of that document to OpenAI.',
+      'Asking a question sends the question and up to eight matching passages from your documents.',
+    ],
+  },
+  {
+    heading: null,
+    text: 'OpenAI states that it does not use this data to train its models by default and keeps it for up to 30 days to detect abuse. Do not analyse or ask about documents that may not leave your organisation.',
+    items: [],
+  },
+  {
+    heading: 'Who can see your documents',
+    text: 'Other users of this server cannot. The people who operate the server have technical access to its database, files and backups.',
+    items: [],
+  },
+  {
+    heading: 'How long data is kept',
+    text: 'Data is kept until you delete it. Deleting a document also deletes its analyses and every answer that quotes it. Deleted data remains in backups until those backups are removed. The activity record stays after a deletion.',
+    items: [],
+  },
+  {
+    heading: 'Cookies',
+    text: 'CivicLens sets one cookie, which keeps you signed in. It does not track you and is not shared.',
+    items: [],
+  },
+  {
+    heading: 'Your requests',
+    text: 'To get a copy of your data, correct it or close your account, contact the administrator who created your account.',
+    items: [],
+  },
+];
+
+export default function PrivacyPage() {
   return (
     <>
-    <Navbar />
-    <div className="min-h-screen bg-gray-50 py-12">
-      <div className="container mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="max-w-3xl mx-auto">
-          <h1 className="text-4xl font-bold text-primary-800 mb-8">Privacy Policy</h1>
-          
-          <div className="bg-white rounded-lg shadow-lg p-8">
-            <section className="mb-8">
-              <h2 className="text-2xl font-semibold text-gray-800 mb-4">Introduction</h2>
-              <p className="text-gray-600 leading-relaxed">
-                At CivicLens, we take your privacy seriously. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our service.
-              </p>
+      <Navbar />
+      <main className="container mx-auto min-h-screen max-w-3xl px-4 py-12">
+        <h1 className="mb-8 text-4xl font-bold text-primary-800">Privacy Policy</h1>
+        <div className="space-y-6 rounded-lg bg-white p-8 leading-relaxed text-gray-700 shadow">
+          {SECTIONS.map(({ heading, text, items }) => (
+            <section key={text || heading}>
+              {heading && <h2 className="mb-2 text-xl font-semibold text-gray-900">{heading}</h2>}
+              {text && <p>{text}</p>}
+              {items.length > 0 && (
+                <ul className="mt-2 list-disc space-y-1 pl-5">
+                  {items.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              )}
             </section>
-
-            <section className="mb-8">
-              <h2 className="text-2xl font-semibold text-gray-800 mb-4">Information We Collect</h2>
-              <div className="space-y-4">
-                <div>
-                  <h3 className="font-semibold text-gray-800 mb-2">Personal Information</h3>
-                  <ul className="list-disc list-inside text-gray-600 space-y-1">
-                    <li>Name and contact information</li>
-                    <li>Email address</li>
-                    <li>Account credentials</li>
-                    <li>Usage data and preferences</li>
-                  </ul>
-                </div>
-
-                <div>
-                  <h3 className="font-semibold text-gray-800 mb-2">Technical Information</h3>
-                  <ul className="list-disc list-inside text-gray-600 space-y-1">
-                    <li>IP address</li>
-                    <li>Browser type and version</li>
-                    <li>Device information</li>
-                    <li>Operating system</li>
-                  </ul>
-                </div>
-              </div>
-            </section>
-
-            <section className="mb-8">
-              <h2 className="text-2xl font-semibold text-gray-800 mb-4">How We Use Your Information</h2>
-              <p className="text-gray-600 leading-relaxed mb-4">
-                We use the collected information for various purposes:
-              </p>
-              <ul className="list-disc list-inside text-gray-600 space-y-2">
-                <li>To provide and maintain our service</li>
-                <li>To notify you about changes to our service</li>
-                <li>To provide customer support</li>
-                <li>To gather analysis or valuable information</li>
-                <li>To monitor the usage of our service</li>
-                <li>To detect, prevent and address technical issues</li>
-              </ul>
-            </section>
-
-            <section className="mb-8">
-              <h2 className="text-2xl font-semibold text-gray-800 mb-4">Data Security</h2>
-              <p className="text-gray-600 leading-relaxed">
-                We implement appropriate security measures to protect your personal information. However, no method of transmission over the Internet or electronic storage is 100% secure, and we cannot guarantee absolute security.
-              </p>
-            </section>
-
-            <section className="mb-8">
-              <h2 className="text-2xl font-semibold text-gray-800 mb-4">Your Rights</h2>
-              <p className="text-gray-600 leading-relaxed mb-4">
-                You have the right to:
-              </p>
-              <ul className="list-disc list-inside text-gray-600 space-y-2">
-                <li>Access your personal data</li>
-                <li>Correct inaccurate data</li>
-                <li>Request deletion of your data</li>
-                <li>Object to data processing</li>
-                <li>Data portability</li>
-              </ul>
-            </section>
-
-            <section className="mb-8">
-              <h2 className="text-2xl font-semibold text-gray-800 mb-4">Cookies</h2>
-              <p className="text-gray-600 leading-relaxed">
-                We use cookies and similar tracking technologies to track activity on our service and hold certain information. You can instruct your browser to refuse all cookies or to indicate when a cookie is being sent.
-              </p>
-            </section>
-
-            <section>
-              <h2 className="text-2xl font-semibold text-gray-800 mb-4">Contact Us</h2>
-              <p className="text-gray-600 leading-relaxed">
-                If you have any questions about this Privacy Policy, please contact us at privacy@civiclens.com.
-              </p>
-            </section>
-          </div>
+          ))}
         </div>
-      </div>
-    </div>
-    <Footer />
+      </main>
+      <Footer />
     </>
   );
-};
-
-export default PrivacyPage; 
+}

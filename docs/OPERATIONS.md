@@ -10,9 +10,22 @@ alias civic-cli='civic exec backend python -m app.cli'
 ## Watch
 
 - `civic ps`: backend is healthy when the database and storage work. A worker is unhealthy after five minutes without progress.
-- `civic-cli analyses stats`: queue length, longest wait, outcomes and tokens in 24 hours. Alert when `oldest_queued_seconds` passes 900 or failures rise.
+- `civic-cli analyses stats`: queues, longest waits, outcomes and tokens in 24 hours.
 - `civic logs backend worker`: JSON lines. Exception messages are left out because they can quote documents; the class and stack remain. Each response has an `X-Request-ID` that matches `request_id` in the log.
-- Nothing sends alerts by itself. Connect an uptime check and a log collector.
+- `deploy/check.sh /srv/backups` prints problems and is silent otherwise: a container that is not healthy, an analysis waiting for an hour or a question for five minutes, mostly failing jobs, a disk over 85% full, no backup for 26 hours.
+
+### Set up alerts and backups
+
+`crontab -e` on the server, with a working mail command so that cron can send output:
+
+```
+MAILTO=you@example.org
+0 2 * * *    BACKUP_RECIPIENT=KEY_ID /srv/civiclens/deploy/backup.sh /srv/backups > /dev/null
+*/10 * * * * /srv/civiclens/deploy/check.sh /srv/backups
+30 3 * * *   find /srv/backups -mindepth 1 -maxdepth 1 -mtime +30 -exec rm -r {} +
+```
+
+While a problem lasts, `check.sh` sends mail on every run. It cannot report that the whole server is down, so also use an uptime service on `https://DOMAIN/`. Send yourself a test: `docker compose ... stop answerer`, wait ten minutes, start it again.
 
 ## Problems
 
@@ -42,7 +55,22 @@ Anyone who can run these commands controls every account. Limit SSH access accor
 
 ## Backup and restore
 
-`deploy/backup.sh DIRECTORY` daily from cron. Copy the result off the server, encrypted, and delete old copies on a schedule: a deleted document stays in backups until they are removed.
+`deploy/backup.sh DIRECTORY` makes one backup. Copy it off the server, and delete old copies on a schedule: a deleted document stays in backups until they are removed. The privacy policy tells users this.
+
+To encrypt backups, make a key on another computer and keep the private part there, with a copy in a safe place. **Without it the backups cannot be read by anyone.**
+
+```sh
+gpg --quick-generate-key "CivicLens backup"          # on your computer
+gpg --export "CivicLens backup" > backup-key.gpg     # copy this file to the server
+gpg --import backup-key.gpg                          # on the server
+gpg --list-keys                                      # shows KEY_ID for the crontab
+```
+
+To restore an encrypted backup, decrypt it where the private key is, then copy the folder to the server:
+
+```sh
+mkdir restore && gpg -d 20260101T020000Z.tar.gpg | tar -C restore -xf -
+```
 
 `deploy/restore.sh BACKUP_DIRECTORY --yes` replaces all current data. It checks both files first, while the site keeps running. If the database cannot be restored, it stays as it was and the site starts again. The site is offline for well under a minute with little data; practise with your own to know the real time. Analyses that were waiting when the backup was made will run after the restore.
 

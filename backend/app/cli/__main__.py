@@ -38,7 +38,7 @@ from app.auth.users import (
     require_user,
     reset_password,
 )
-from app.models import Insight, User
+from app.models import Insight, Question, User
 from app.models.types import utcnow
 from app.services.document_analysis import list_stale_insights, recover_expired_insight
 from app.services.indexing import index_pending
@@ -332,7 +332,7 @@ def _print_stale(ctx: CliContext, rows) -> None:
 
 
 def cmd_analyses_stats(ctx: CliContext, args: argparse.Namespace) -> int:
-    """Queue depth now, and outcomes and token use over the last 24 hours."""
+    """Queues now, and outcomes and token use over the last 24 hours. deploy/check.sh reads it."""
     since = datetime.now() - timedelta(hours=24)
     with ctx.session_factory() as db:
         queued, oldest = db.execute(
@@ -344,13 +344,15 @@ def cmd_analyses_stats(ctx: CliContext, args: argparse.Namespace) -> int:
         ctx.out(f"queued\t{queued}")
         ctx.out(f"oldest_queued_seconds\t{waiting}")
         ctx.out(f"stale\t{len(list_stale_insights(db))}")
-        for status, count in db.execute(
-            select(Insight.analysis_status, func.count())
-            .where(Insight.completed_at >= since)
-            .group_by(Insight.analysis_status)
-            .order_by(Insight.analysis_status)
-        ):
-            ctx.out(f"{status}_24h\t{count}")
+        done = dict(
+            db.execute(
+                select(Insight.analysis_status, func.count())
+                .where(Insight.completed_at >= since)
+                .group_by(Insight.analysis_status)
+            ).all()
+        )
+        ctx.out(f"succeeded_24h\t{done.get('completed', 0)}")
+        ctx.out(f"failed_24h\t{done.get('failed', 0)}")
         tokens = db.execute(
             select(
                 func.coalesce(func.sum(Insight.input_tokens), 0),
@@ -359,6 +361,24 @@ def cmd_analyses_stats(ctx: CliContext, args: argparse.Namespace) -> int:
         ).one()
         ctx.out(f"input_tokens_24h\t{tokens[0]}")
         ctx.out(f"output_tokens_24h\t{tokens[1]}")
+
+        queued, oldest = db.execute(
+            select(func.count(), func.min(Question.created_at)).where(Question.status == "queued")
+        ).one()
+        waiting = int((utcnow() - oldest).total_seconds()) if oldest else 0
+        ctx.out(f"questions_queued\t{queued}")
+        ctx.out(f"questions_oldest_queued_seconds\t{waiting}")
+        done = dict(
+            db.execute(
+                select(Question.status, func.count())
+                .where(Question.completed_at >= utcnow() - timedelta(hours=24))
+                .group_by(Question.status)
+            ).all()
+        )
+        # "Not enough information" is a valid answer, not a failure.
+        succeeded = done.get("answered", 0) + done.get("insufficient", 0)
+        ctx.out(f"questions_succeeded_24h\t{succeeded}")
+        ctx.out(f"questions_failed_24h\t{done.get('failed', 0)}")
     return EXIT_OK
 
 
