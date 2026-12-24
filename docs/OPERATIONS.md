@@ -43,7 +43,7 @@ Anyone who can run these commands controls every account. Limit SSH access accor
 
 `deploy/backup.sh DIRECTORY` daily from cron. Copy the result off the server, encrypted, and delete old copies on a schedule: a deleted document stays in backups until they are removed.
 
-`deploy/restore.sh BACKUP_DIRECTORY --yes` replaces all current data. Practise it before you need it.
+`deploy/restore.sh BACKUP_DIRECTORY --yes` replaces all current data. It checks both files first, while the site keeps running. If the database cannot be restored, it stays as it was and the site starts again. The site is offline for well under a minute with little data; practise with your own to know the real time. Analyses that were waiting when the backup was made will run after the restore.
 
 ## Investigate an incident
 
