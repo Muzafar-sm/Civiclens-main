@@ -95,6 +95,10 @@ class Settings(BaseSettings):
     # Local default is repo/.data/documents. Compose sets /data/documents.
     document_storage_dir: str = str(_DEFAULT_DOCUMENT_STORAGE_DIR)
     max_upload_bytes: int = _DEFAULT_MAX_UPLOAD_BYTES
+    # Total original bytes one user may store.
+    max_storage_bytes_per_user: int = 1024 * 1024 * 1024
+    # Text extraction runs in a child process that is killed after this long.
+    extraction_timeout_seconds: float = 60.0
     # Optional. Required only when OpenAIAnalysisProvider is used.
     openai_api_key: str | None = None
     openai_model: str = _DEFAULT_OPENAI_MODEL

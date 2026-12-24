@@ -13,7 +13,6 @@ The former ask/summary/sentiment placeholder routes were removed.
 from __future__ import annotations
 
 import logging
-from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -21,8 +20,10 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_user, require_csrf_user
+from app.core.config import get_settings
 from app.database import get_db
 from app.models import Document, User
+from app.schemas.insights import ServerTime
 from app.services.ingestion import (
     DocumentConflictError,
     DocumentValidationError,
@@ -48,8 +49,8 @@ class DocumentMetadataResponse(BaseModel):
     byte_size: int
     word_count: Optional[int]
     page_count: Optional[int]
-    ingested_at: datetime
-    updated_at: datetime
+    ingested_at: ServerTime
+    updated_at: ServerTime
     error_message: Optional[str]
     raw_text: Optional[str] = None
 
@@ -58,7 +59,7 @@ class DocumentStatusResponse(BaseModel):
     id: int
     status: str
     error_message: Optional[str]
-    updated_at: datetime
+    updated_at: ServerTime
 
 
 def _metadata_response(document: Document, *, include_text: bool = False) -> DocumentMetadataResponse:
@@ -78,13 +79,14 @@ def _metadata_response(document: Document, *, include_text: bool = False) -> Doc
 
 
 @router.post("/upload", response_model=DocumentMetadataResponse, status_code=201)
-async def upload_document(
+def upload_document(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     user: User = Depends(require_csrf_user),
 ):
     """Upload a PDF or TXT file, persist original bytes, and extract text."""
-    data = await file.read()
+    # One byte over the limit is enough for ingestion to reject it.
+    data = file.file.read(get_settings().max_upload_bytes + 1)
     try:
         document = ingest_upload(
             db,

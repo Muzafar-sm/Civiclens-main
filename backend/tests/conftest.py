@@ -1,13 +1,5 @@
 """Test bootstrap.
 
-Importing the FastAPI app executes ``app.ai.models``, which imports Torch and
-Transformers at module level. Those imports are replaced here, before the app
-is imported, so collection never loads weights or contacts Hugging Face.
-
-``initialize_models()`` is the startup hook that would call
-``from_pretrained``. The client fixture replaces it with a no-op. TestClient
-still runs the real startup event; the event just does not load models.
-
 Document ingestion tests use an isolated SQLite database and a temporary
 storage directory. They never connect to a host PostgreSQL instance.
 """
@@ -15,7 +7,6 @@ storage directory. They never connect to a host PostgreSQL instance.
 import os
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -39,41 +30,13 @@ os.environ["PORT"] = "8000"
 # Explicit origin: the Origin/CSRF checks never trust "*" (Phase 1D.6).
 os.environ["CORS_ORIGINS"] = "http://localhost:3000"
 os.environ["LOG_LEVEL"] = "WARNING"
-os.environ["HF_HUB_OFFLINE"] = "1"
-os.environ["TRANSFORMERS_OFFLINE"] = "1"
-os.environ["HF_DATASETS_OFFLINE"] = "1"
 os.environ["MAX_UPLOAD_BYTES"] = str(10 * 1024 * 1024)
-
-_torch = MagicMock()
-_torch.cuda.is_available.return_value = False
-sys.modules["torch"] = _torch
-sys.modules["transformers"] = MagicMock()
-# pdfminer.six is a declared dependency and is used by extraction tests.
 
 from main import app as fastapi_app  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
 import app.models  # noqa: E402,F401
 from tests.auth_helpers import TEST_ORIGIN, login_test_client  # noqa: E402,F401
-
-
-ANALYSIS_FIXTURE = {
-    "summary": "fixture-summary",
-    "sentiment": {"positive": 0.25, "negative": 0.25, "neutral": 0.5},
-    "translations": {"es": "fixture-es", "fr": "fixture-fr"},
-}
-
-
-@pytest.fixture(autouse=True)
-def _isolate_model_imports():
-    """Clear stub call history so one test cannot leak a from_pretrained call into the next."""
-    import torch
-    import transformers
-
-    torch.reset_mock()
-    transformers.reset_mock()
-    torch.cuda.is_available.return_value = False
-    yield
 
 
 class _TestDbClock:
@@ -214,13 +177,9 @@ TEST_USER_PASSWORD = "owner test password"
 
 
 @pytest.fixture
-def client_factory(monkeypatch, storage_dir, db_session):
+def client_factory(storage_dir, db_session):
     """Build independent TestClients (own cookie jars) on the shared test DB."""
     from contextlib import ExitStack
-
-    from app.ai.models import ai_models
-
-    monkeypatch.setattr(ai_models, "initialize_models", lambda: None)
 
     Session = sessionmaker(bind=db_session.get_bind(), autocommit=False, autoflush=False)
 
@@ -270,16 +229,3 @@ def client(client_factory, test_user):
     exactly as the frontend will.
     """
     return login_test_client(client_factory(), TEST_USER_EMAIL, TEST_USER_PASSWORD)
-
-
-@pytest.fixture
-def mock_analysis(monkeypatch):
-    """Replace document analysis with an in-memory fixture. Returns the texts it received."""
-    calls = []
-
-    def fake_analyze(text: str):
-        calls.append(text)
-        return dict(ANALYSIS_FIXTURE)
-
-    monkeypatch.setattr("app.ai.analysis.analyze_document_backend", fake_analyze)
-    return calls

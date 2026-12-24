@@ -604,21 +604,22 @@ def test_partial_unique_index_blocks_two_processing_rows():
         engine.dispose()
 
 
-def test_delete_still_blocked_when_analysis_insights_exist(
-    client, ready_document, db_session
+def test_delete_blocked_only_while_analysis_is_running(
+    client, ready_document, db_session, db_clock
 ):
     doc_id, _ = ready_document
-    provider = FakeProvider(
-        result=_analysis_result(evidence="approved the library hours")
+    db_session.add(
+        Insight(
+            document_id=doc_id,
+            generated_at=datetime.now(),
+            analysis_status="processing",
+            lease_expires_at=db_clock.now() + timedelta(seconds=60),
+        )
     )
-    _override_provider(provider)
-    try:
-        assert client.post(f"/api/documents/{doc_id}/analyze").status_code == 201
-    finally:
-        _clear_provider_override()
-
-    blocked = client.delete(f"/api/documents/{doc_id}")
-    assert blocked.status_code == 409
+    db_session.commit()
+    assert client.delete(f"/api/documents/{doc_id}").status_code == 409
+    db_clock.advance(61)  # an abandoned analysis must not block deletion forever
+    assert client.delete(f"/api/documents/{doc_id}").status_code == 204
 
 
 def test_integrity_error_on_processing_insert_maps_to_409(

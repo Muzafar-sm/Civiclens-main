@@ -3,7 +3,7 @@ import hashlib
 from unittest.mock import patch
 
 
-def test_upload_without_file_returns_validation_error(client, mock_analysis):
+def test_upload_without_file_returns_validation_error(client):
     response = client.post("/api/documents/upload")
 
     assert response.status_code == 422
@@ -11,10 +11,9 @@ def test_upload_without_file_returns_validation_error(client, mock_analysis):
     assert isinstance(body["detail"], list)
     assert body["detail"]
     assert any("file" in item.get("loc", []) for item in body["detail"])
-    assert mock_analysis == []
 
 
-def test_unsupported_file_type_returns_400(client, mock_analysis):
+def test_unsupported_file_type_returns_400(client):
     response = client.post(
         "/api/documents/upload",
         files={
@@ -30,10 +29,9 @@ def test_unsupported_file_type_returns_400(client, mock_analysis):
     detail = response.json()["detail"]
     assert isinstance(detail, str)
     assert "Unsupported file type" in detail
-    assert mock_analysis == []
 
 
-def test_empty_text_file_returns_400(client, mock_analysis):
+def test_empty_text_file_returns_400(client):
     response = client.post(
         "/api/documents/upload",
         files={"file": ("empty.txt", b"", "text/plain")},
@@ -41,10 +39,9 @@ def test_empty_text_file_returns_400(client, mock_analysis):
 
     assert response.status_code == 400
     assert "Empty" in response.json()["detail"]
-    assert mock_analysis == []
 
 
-def test_text_upload_persists_metadata_without_ai(client, mock_analysis, storage_dir):
+def test_text_upload_persists_metadata_without_ai(client, storage_dir):
     source = "The council approved longer library hours on Tuesday."
     payload = source.encode("utf-8")
 
@@ -77,7 +74,6 @@ def test_text_upload_persists_metadata_without_ai(client, mock_analysis, storage
     assert body["byte_size"] == len(payload)
     assert body["word_count"] == 8
     assert body["page_count"] is None
-    assert mock_analysis == []
 
     stored = list(storage_dir.rglob("note.txt"))
     assert len(stored) == 1

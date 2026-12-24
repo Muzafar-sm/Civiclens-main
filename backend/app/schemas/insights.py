@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 
-AnalysisStatus = Literal["processing", "completed", "failed"]
+# Document and insight times are stored as naive server-local time. Browsers read
+# an ISO string without an offset as their own local time, so send the offset.
+ServerTime = Annotated[datetime, PlainSerializer(lambda v: v.astimezone().isoformat())]
+
+AnalysisStatus = Literal[
+    "queued", "processing", "completed", "failed", "cancelled"
+]
 
 
 class InsightHistoryItem(BaseModel):
@@ -22,10 +28,13 @@ class InsightHistoryItem(BaseModel):
     model_name: Optional[str] = None
     prompt_version: Optional[str] = None
     input_hash: Optional[str] = None
-    generated_at: datetime
-    completed_at: Optional[datetime] = None
+    generated_at: ServerTime
+    completed_at: Optional[ServerTime] = None
     error_message: Optional[str] = None
     summary: Optional[str] = None
+    attempts: int = 0
+    progress_done: Optional[int] = None
+    progress_total: Optional[int] = None
 
 
 class InsightHistoryResponse(BaseModel):
@@ -45,8 +54,11 @@ class InsightDetailResponse(BaseModel):
     model_name: Optional[str] = None
     prompt_version: Optional[str] = None
     input_hash: Optional[str] = None
-    generated_at: datetime
-    completed_at: Optional[datetime] = None
+    generated_at: ServerTime
+    completed_at: Optional[ServerTime] = None
     error_message: Optional[str] = None
     summary: Optional[str] = None
+    attempts: int = 0
+    progress_done: Optional[int] = None
+    progress_total: Optional[int] = None
     result_json: Optional[dict[str, Any]] = None

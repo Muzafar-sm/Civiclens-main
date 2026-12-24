@@ -147,10 +147,9 @@ def test_insight_not_reachable_through_own_document(alice, bob, alice_insight):
     assert "Council approved" not in response.text
 
 
-def test_foreign_delete_blocked_even_with_insights(alice, bob, alice_doc, alice_insight):
-    # Owner sees 409 (dependent insights); a stranger only ever sees 404.
+def test_only_the_owner_can_delete_a_document_with_insights(alice, bob, alice_doc, alice_insight):
     assert bob.delete(f"/api/documents/{alice_doc}").status_code == 404
-    assert alice.delete(f"/api/documents/{alice_doc}").status_code == 409
+    assert alice.delete(f"/api/documents/{alice_doc}").status_code == 204
 
 
 # --- legacy / ETL documents -------------------------------------------------------
@@ -236,6 +235,7 @@ def _concrete(path: str) -> str:
 PUBLIC_ROUTES = {
     ("GET", "/"),
     ("GET", "/health"),
+    ("GET", "/health/ready"),  # not reachable through the reverse proxy
     ("POST", "/api/auth/login"),
     ("POST", "/api/auth/logout"),  # always 204; revokes only the caller's own session
 }

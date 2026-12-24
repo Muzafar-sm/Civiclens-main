@@ -5,18 +5,21 @@ This module does not call AI models and does not truncate extracted text.
 
 from __future__ import annotations
 
-import io
+import json
 import logging
+import os
+import subprocess
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
-from pdfminer.high_level import extract_text_to_fp
-from pdfminer.layout import LAParams
-from pdfminer.pdfdocument import PDFDocument
-from pdfminer.pdfpage import PDFPage
-from pdfminer.pdfparser import PDFParser
+
+from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+MAX_TEXT_CHARS = 5_000_000
 
 ExtractionOutcome = Literal["ready", "needs_ocr", "failed"]
 
@@ -41,35 +44,40 @@ def _usable_text(text: str) -> bool:
     return bool(text.strip())
 
 
-def _pdf_page_count(data: bytes) -> int:
-    with io.BytesIO(data) as buffer:
-        parser = PDFParser(buffer)
-        document = PDFDocument(parser)
-        return sum(1 for _ in PDFPage.create_pages(document))
-
-
-def _extract_pdf_text(data: bytes) -> str:
-    output = io.StringIO()
-    with io.BytesIO(data) as buffer:
-        extract_text_to_fp(buffer, output, laparams=LAParams())
-    return output.getvalue()
+def _failed(message: str) -> ExtractionResult:
+    return ExtractionResult(
+        text=None, word_count=None, page_count=None, outcome="failed", error_message=message
+    )
 
 
 def extract_pdf(data: bytes) -> ExtractionResult:
-    """Extract text from PDF bytes. Empty text is classified as needs_ocr."""
-    try:
-        page_count = _pdf_page_count(data)
-        text = _extract_pdf_text(data)
-    except Exception as exc:
-        logger.exception("PDF extraction failed")
-        return ExtractionResult(
-            text=None,
-            word_count=None,
-            page_count=None,
-            outcome="failed",
-            error_message=f"Failed to parse PDF: {exc}",
-        )
+    """Extract text from PDF bytes. Empty text is classified as needs_ocr.
 
+    A hostile PDF can loop or expand to gigabytes, so it is parsed in a child
+    process with a time limit and, on Linux, a memory limit.
+    """
+    try:
+        child = subprocess.run(
+            [sys.executable, "-m", "app.pdf_text"],
+            input=data,
+            capture_output=True,
+            timeout=get_settings().extraction_timeout_seconds,
+            # No DATABASE_URL or API key in the process that reads the file.
+            env={k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ},
+            cwd=Path(__file__).resolve().parents[2],
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning("PDF extraction timed out")
+        return _failed("This PDF took too long to read.")
+    if child.returncode != 0:
+        # The last stderr line can quote the document; log the exit code only.
+        logger.warning("PDF extraction failed, exit code %s", child.returncode)
+        return _failed("Failed to parse PDF. The file may be damaged or password-protected.")
+
+    parsed = json.loads(child.stdout)
+    text, page_count = parsed["text"], parsed["pages"]
+    if len(text) > MAX_TEXT_CHARS:
+        return _failed("This document contains too much text to process.")
     if not _usable_text(text):
         return ExtractionResult(
             text=None,
@@ -90,15 +98,15 @@ def extract_pdf(data: bytes) -> ExtractionResult:
 def extract_txt(data: bytes) -> ExtractionResult:
     """Decode TXT as UTF-8 (BOM allowed). Invalid encoding fails clearly."""
     try:
-        text = data.decode("utf-8-sig")
+        text = data.decode("utf-8-sig").replace("\x00", "")
     except UnicodeDecodeError as exc:
-        logger.info("TXT decoding failed: %s", exc)
+        logger.info("TXT decoding failed at byte %s", exc.start)
         return ExtractionResult(
             text=None,
             word_count=None,
             page_count=None,
             outcome="failed",
-            error_message=f"Invalid TXT encoding; UTF-8 required: {exc}",
+            error_message="Invalid TXT encoding; UTF-8 required.",
         )
 
     if not _usable_text(text):
