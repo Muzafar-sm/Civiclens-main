@@ -9,10 +9,10 @@ bound a response that trickles bytes, so a timer closes the client at the
 deadline, which aborts the in-flight request. SDK retries are disabled
 (max_retries=0): a paid call is never repeated automatically.
 
-Consequence: a rate limit (429) or a server error (5xx) is not retried. The
-call raises ProviderRequestError ("OpenAI API error (status N)"), the Insight
-is marked failed, and the API answers 502. The user may start a new analysis;
-the SDK honours no Retry-After header because it makes no second attempt.
+A rate limit (429) or server error (5xx) raises ProviderTransientError, which
+the analysis service may retry. Exhausted quota is a 429 that retrying cannot
+fix, so it is a plain ProviderRequestError. Timeouts and dropped connections
+are never retried: the provider may already have billed the call.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from app.ai.providers.base import (
     ProviderInvalidResponseError,
     ProviderRequestError,
     ProviderTimeoutError,
+    ProviderTransientError,
 )
 from app.ai.schemas.analysis import AnalysisResult
 from app.core.config import Settings, get_settings
@@ -98,22 +99,24 @@ class OpenAIAnalysisProvider(AnalysisProvider):
         timer.daemon = True
         timer.start()
         try:
-            # Structured output via SDK parse. Prompt content is intentionally
-            # minimal in 1D.1; orchestration will supply real prompts later.
             completion = client.beta.chat.completions.parse(
                 model=self.model_name,
                 messages=[
                     {
                         "role": "system",
-                        "content": (
-                            "Return a structured civic document analysis that "
-                            "matches the provided schema. Do not invent evidence."
-                        ),
+                        "content": request.instructions,
                     },
                     {"role": "user", "content": text},
                 ],
                 response_format=AnalysisResult,
-                max_tokens=self._settings.analysis_max_output_tokens,
+                # Counts reasoning tokens too. The older max_tokens is rejected
+                # by some reasoning models.
+                max_completion_tokens=self._settings.analysis_max_output_tokens,
+                **(
+                    {"reasoning_effort": self._settings.openai_reasoning_effort}
+                    if self._settings.openai_reasoning_effort
+                    else {}
+                ),
             )
         except Exception as exc:
             if deadline_hit.is_set():
@@ -130,6 +133,7 @@ class OpenAIAnalysisProvider(AnalysisProvider):
             raise ProviderTimeoutError("OpenAI request exceeded its total deadline.")
 
         assert completion is not None
+        self._count_usage(completion)
         choice = completion.choices[0] if completion.choices else None
         if choice is None:
             raise ProviderIncompleteResponseError("OpenAI returned no choices.")
@@ -140,9 +144,7 @@ class OpenAIAnalysisProvider(AnalysisProvider):
                 "OpenAI refused the request due to content filtering."
             )
         if finish_reason == "length":
-            raise ProviderIncompleteResponseError(
-                "OpenAI response was truncated before completion."
-            )
+            raise self._output_limit_error(completion)
 
         message = choice.message
         if getattr(message, "refusal", None):
@@ -165,6 +167,29 @@ class OpenAIAnalysisProvider(AnalysisProvider):
                 "OpenAI response failed analysis schema validation."
             ) from exc
 
+    def _count_usage(self, completion: Any) -> int:
+        """Add the call's tokens, even if its answer is rejected. Returns reasoning tokens."""
+        usage = getattr(completion, "usage", None)
+        if usage is None:
+            return 0
+        self.input_tokens += usage.prompt_tokens
+        self.output_tokens += usage.completion_tokens
+        details = getattr(usage, "completion_tokens_details", None)
+        reasoning = getattr(details, "reasoning_tokens", None) or 0
+        if reasoning:
+            logger.info("%s used %s reasoning tokens", self.model_name, reasoning)
+        return reasoning
+
+    def _output_limit_error(self, completion: Any) -> ProviderIncompleteResponseError:
+        details = getattr(getattr(completion, "usage", None), "completion_tokens_details", None)
+        reasoning = getattr(details, "reasoning_tokens", None) or 0
+        spent = f", {reasoning} of them on reasoning" if reasoning else ""
+        return ProviderIncompleteResponseError(
+            "OpenAI reached the output limit of "
+            f"{self._settings.analysis_max_output_tokens} tokens{spent}, before the "
+            "answer was complete."
+        )
+
     def _translate_exception(self, exc: Exception) -> NoReturn:
         try:
             from openai import (
@@ -172,10 +197,20 @@ class OpenAIAnalysisProvider(AnalysisProvider):
                 APIStatusError,
                 APITimeoutError,
                 AuthenticationError,
+                ContentFilterFinishReasonError,
+                LengthFinishReasonError,
             )
         except ImportError:
             raise ProviderRequestError("OpenAI request failed.") from exc
 
+        # parse() raises these two itself, so no completion is returned.
+        if isinstance(exc, LengthFinishReasonError):
+            self._count_usage(exc.completion)
+            raise self._output_limit_error(exc.completion) from exc
+        if isinstance(exc, ContentFilterFinishReasonError):
+            raise ProviderIncompleteResponseError(
+                "OpenAI refused the request due to content filtering."
+            ) from exc
         if isinstance(exc, AuthenticationError):
             raise ProviderAuthenticationError("OpenAI authentication failed.") from exc
         if isinstance(exc, APITimeoutError):
@@ -183,9 +218,11 @@ class OpenAIAnalysisProvider(AnalysisProvider):
         if isinstance(exc, APIConnectionError):
             raise ProviderRequestError("OpenAI connection failed.") from exc
         if isinstance(exc, APIStatusError):
-            raise ProviderRequestError(
-                f"OpenAI API error (status {exc.status_code})."
-            ) from exc
+            transient = exc.status_code >= 500 or (
+                exc.status_code == 429 and exc.code != "insufficient_quota"
+            )
+            error = ProviderTransientError if transient else ProviderRequestError
+            raise error(f"OpenAI API error (status {exc.status_code}).") from exc
         if isinstance(exc, ValidationError):
             raise ProviderInvalidResponseError(
                 "OpenAI response failed analysis schema validation."

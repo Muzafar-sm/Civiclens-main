@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
 from app.ai.services.exceptions import (
@@ -10,15 +9,6 @@ from app.ai.services.exceptions import (
     AnalysisLimitExceededError,
     EmptyDocumentError,
     InvalidPreparedTextError,
-)
-
-_PARAGRAPH_SPLIT = re.compile(r"\n\n+")
-_HEADING_LINE = re.compile(
-    r"^(?:"
-    r"[A-Z0-9][A-Z0-9 \-/&()]{2,80}"  # short ALL-CAPS line
-    r"|"
-    r"[A-Z][A-Za-z0-9 ,\-/&()]{2,80}"  # Title-ish line without terminal period
-    r")$"
 )
 
 
@@ -30,32 +20,6 @@ class TextChunk:
     text: str
     start_offset: int
     end_offset: int
-    section_heading: str | None = None
-
-
-def _looks_like_heading(line: str) -> bool:
-    stripped = line.strip()
-    if not stripped or len(stripped) > 80:
-        return False
-    if stripped.endswith("."):
-        return False
-    if "\n" in stripped:
-        return False
-    return bool(_HEADING_LINE.match(stripped))
-
-
-def _heading_before(text: str, start: int) -> str | None:
-    """Best-effort heading from the nearest prior short line."""
-    prefix = text[:start]
-    if not prefix:
-        return None
-    lines = [line.strip() for line in prefix.split("\n") if line.strip()]
-    if not lines:
-        return None
-    candidate = lines[-1]
-    if _looks_like_heading(candidate):
-        return candidate
-    return None
 
 
 def _find_break(text: str, window_start: int, window_end: int, min_start: int) -> int:
@@ -132,7 +96,6 @@ def chunk_document(
                 text=text,
                 start_offset=0,
                 end_offset=length,
-                section_heading=_heading_before(text, 0),
             )
         ]
 
@@ -167,7 +130,6 @@ def chunk_document(
                 text=chunk_text,
                 start_offset=start,
                 end_offset=end,
-                section_heading=_heading_before(text, start),
             )
         )
 

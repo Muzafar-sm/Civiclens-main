@@ -42,7 +42,9 @@ def test_revision_chain_ends_at_users_sessions_ownership():
     ownership = script.get_revision("add_users_sessions_ownership")
     lease = script.get_revision("add_insight_processing_lease")
 
-    assert script.get_current_head() == "add_insight_processing_lease"
+    queue = script.get_revision("add_insight_job_queue")
+    assert script.get_current_head() == "add_insight_job_queue"
+    assert queue.down_revision == "add_insight_processing_lease"
     assert lease is not None
     assert lease.down_revision == "add_users_sessions_ownership"
     assert ownership is not None

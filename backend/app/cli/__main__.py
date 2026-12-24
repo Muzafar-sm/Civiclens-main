@@ -14,9 +14,10 @@ from __future__ import annotations
 import argparse
 import getpass
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Callable, Sequence, TextIO
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.auth.audit import record_event
@@ -37,7 +38,7 @@ from app.auth.users import (
     require_user,
     reset_password,
 )
-from app.models import User
+from app.models import Insight, User
 from app.models.types import utcnow
 from app.services.document_analysis import list_stale_insights, recover_expired_insight
 from app.services.ownership import (
@@ -322,6 +323,37 @@ def _print_stale(ctx: CliContext, rows) -> None:
         ctx.out(f"{row.id}\t{row.document_id}\t{row.generated_at.isoformat()}\t{lease}")
 
 
+def cmd_analyses_stats(ctx: CliContext, args: argparse.Namespace) -> int:
+    """Queue depth now, and outcomes and token use over the last 24 hours."""
+    since = datetime.now() - timedelta(hours=24)
+    with ctx.session_factory() as db:
+        queued, oldest = db.execute(
+            select(func.count(), func.min(Insight.generated_at)).where(
+                Insight.analysis_status == "queued"
+            )
+        ).one()
+        waiting = int((datetime.now() - oldest).total_seconds()) if oldest else 0
+        ctx.out(f"queued\t{queued}")
+        ctx.out(f"oldest_queued_seconds\t{waiting}")
+        ctx.out(f"stale\t{len(list_stale_insights(db))}")
+        for status, count in db.execute(
+            select(Insight.analysis_status, func.count())
+            .where(Insight.completed_at >= since)
+            .group_by(Insight.analysis_status)
+            .order_by(Insight.analysis_status)
+        ):
+            ctx.out(f"{status}_24h\t{count}")
+        tokens = db.execute(
+            select(
+                func.coalesce(func.sum(Insight.input_tokens), 0),
+                func.coalesce(func.sum(Insight.output_tokens), 0),
+            ).where(Insight.completed_at >= since)
+        ).one()
+        ctx.out(f"input_tokens_24h\t{tokens[0]}")
+        ctx.out(f"output_tokens_24h\t{tokens[1]}")
+    return EXIT_OK
+
+
 def cmd_analyses_list_stale(ctx: CliContext, args: argparse.Namespace) -> int:
     with ctx.session_factory() as db:
         rows = list_stale_insights(db, include_unleased=args.include_unleased)
@@ -429,6 +461,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     analyses = groups.add_parser("analyses", help="Stale processing analyses")
     analyses_cmds = analyses.add_subparsers(dest="command", required=True)
+    p = analyses_cmds.add_parser("stats", help="Queue depth, outcomes and token use")
+    p.set_defaults(func=cmd_analyses_stats)
     for name, func, help_text in (
         ("list-stale", cmd_analyses_list_stale, "List processing analyses with expired leases"),
         ("recover-stale", cmd_analyses_recover_stale, "Mark expired-lease analyses failed"),

@@ -97,11 +97,18 @@ def make_pdf(*pages: str) -> bytes:
     return out.encode("latin-1")
 
 
-def test_extract_real_pdf():
+def test_extract_real_pdf_and_locate_quotes_by_page():
+    from app.ai.schemas.analysis import AnalysisResult
+    from app.ai.services.evidence import add_source_locations
+
     result = extract_pdf(make_pdf("Cover page", "The council approved longer library hours."))
     assert result.outcome == "ready"
     assert result.page_count == 2
     assert result.word_count == 8
+    finding = {"title": "t", "description": "d", "supporting_evidence": "longer library hours"}
+    analysis = AnalysisResult.model_validate({"executive_summary": "s", "key_findings": [finding]})
+    located = add_source_locations(result.text, analysis)
+    assert located.key_findings[0].source_location == "Page 2"
 
 
 def test_extract_document_dispatches_by_content_type():

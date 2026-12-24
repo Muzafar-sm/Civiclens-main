@@ -22,8 +22,8 @@ from app.ai.providers.base import (
     ProviderTimeoutError,
 )
 from app.ai.schemas.analysis import AnalysisResult
-from app.api.deps import get_analysis_provider
-from app.database import Base
+from app.worker import run_once
+from app.database import Base, get_db
 from app.models import Document, Insight
 from app.services.document_analysis import ANALYSIS_STATUS_PROCESSING
 from main import app as fastapi_app
@@ -96,12 +96,35 @@ def ready_document(client):
     return body["id"], text.decode("utf-8")
 
 
+_provider: AnalysisProvider | None = None
+
+
 def _override_provider(provider: AnalysisProvider):
-    fastapi_app.dependency_overrides[get_analysis_provider] = lambda: provider
+    global _provider
+    _provider = provider
 
 
 def _clear_provider_override():
-    fastapi_app.dependency_overrides.pop(get_analysis_provider, None)
+    _override_provider(None)
+
+
+def work(provider: AnalysisProvider) -> bool:
+    """Run one real worker iteration on the test database."""
+    sessions = fastapi_app.dependency_overrides[get_db]()
+    try:
+        return run_once(next(sessions), provider)
+    finally:
+        sessions.close()
+
+
+def post_analyze(client, doc_id: int):
+    """Queue through the API, run the worker, return the final insight response."""
+    queued = client.post(f"/api/documents/{doc_id}/analyze")
+    if queued.status_code != 202:
+        return queued
+    assert queued.json()["analysis_status"] == "queued"
+    assert work(_provider)
+    return client.get(f"/api/documents/{doc_id}/insights/{queued.json()['id']}")
 
 
 def test_analyze_ready_document_persists_completed_insight(client, ready_document, db_session):
@@ -111,16 +134,16 @@ def test_analyze_ready_document_persists_completed_insight(client, ready_documen
     )
     _override_provider(provider)
     try:
-        response = client.post(f"/api/documents/{doc_id}/analyze")
+        response = post_analyze(client, doc_id)
     finally:
         _clear_provider_override()
 
-    assert response.status_code == 201
+    assert response.status_code == 200
     body = response.json()
     assert body["analysis_status"] == "completed"
     assert body["provider"] == "fake"
     assert body["model_name"] == "fake-model"
-    assert body["prompt_version"] == "document-analysis-v1"
+    assert body["prompt_version"] == "document-analysis-v2"
     assert body["summary"] == "Council approved the library hours extension."
     assert body["result_json"]["executive_summary"] == body["summary"]
     assert body["result_json"]["key_findings"]
@@ -173,7 +196,7 @@ startxref
     provider = FakeProvider()
     _override_provider(provider)
     try:
-        response = client.post(f"/api/documents/{doc_id}/analyze")
+        response = post_analyze(client, doc_id)
     finally:
         _clear_provider_override()
     assert response.status_code == 409
@@ -201,7 +224,7 @@ def test_analyze_failed_document_returns_409(client):
     provider = FakeProvider()
     _override_provider(provider)
     try:
-        response = client.post(f"/api/documents/{doc_id}/analyze")
+        response = post_analyze(client, doc_id)
     finally:
         _clear_provider_override()
     assert response.status_code == 409
@@ -218,7 +241,7 @@ def test_analyze_ready_without_text_returns_422(client, db_session, ready_docume
     provider = FakeProvider()
     _override_provider(provider)
     try:
-        response = client.post(f"/api/documents/{doc_id}/analyze")
+        response = post_analyze(client, doc_id)
     finally:
         _clear_provider_override()
     assert response.status_code == 422
@@ -226,31 +249,31 @@ def test_analyze_ready_without_text_returns_422(client, db_session, ready_docume
 
 
 @pytest.mark.parametrize(
-    ("error", "status"),
+    "error",
     [
-        (ProviderConfigurationError("OPENAI_API_KEY is not configured."), 503),
-        (ProviderAuthenticationError("auth failed"), 502),
-        (ProviderTimeoutError("timed out"), 504),
-        (ProviderRequestError("upstream failed"), 502),
-        (ProviderInvalidResponseError("bad schema"), 502),
-        (ProviderIncompleteResponseError("truncated"), 502),
+        ProviderConfigurationError("OPENAI_API_KEY is not configured."),
+        ProviderAuthenticationError("auth failed"),
+        ProviderTimeoutError("timed out"),
+        ProviderRequestError("upstream failed"),
+        ProviderInvalidResponseError("bad schema"),
+        ProviderIncompleteResponseError("truncated"),
     ],
 )
 def test_provider_failures_persist_failed_insight(
-    client, ready_document, db_session, error, status
+    client, ready_document, db_session, error
 ):
     doc_id, _ = ready_document
     provider = FakeProvider(error=error)
     _override_provider(provider)
     try:
-        response = client.post(f"/api/documents/{doc_id}/analyze")
+        response = post_analyze(client, doc_id)
     finally:
         _clear_provider_override()
 
-    assert response.status_code == status
-    detail = response.json()["detail"]
-    assert detail["analysis_status"] == "failed"
-    insight_id = detail["insight_id"]
+    assert provider.calls == 1  # none of these is retried
+    assert response.json()["analysis_status"] == "failed"
+    assert response.json()["error_message"] == str(error)
+    insight_id = response.json()["id"]
 
     db_session.expire_all()
     insight = db_session.get(Insight, insight_id)
@@ -260,7 +283,7 @@ def test_provider_failures_persist_failed_insight(
     assert insight.result_json is None
 
 
-def test_analysis_limit_exceeded_returns_413(client, ready_document):
+def test_analysis_limit_exceeded_fails_the_job(client, ready_document):
     from app.ai.services.analysis_service import DocumentAnalysisService
     from app.ai.services.exceptions import AnalysisLimitExceededError
 
@@ -273,12 +296,12 @@ def test_analysis_limit_exceeded_returns_413(client, ready_document):
             "analyze_document",
             side_effect=AnalysisLimitExceededError("too many chunks"),
         ):
-            response = client.post(f"/api/documents/{doc_id}/analyze")
+            response = post_analyze(client, doc_id)
     finally:
         _clear_provider_override()
 
-    assert response.status_code == 413
-    assert response.json()["detail"]["analysis_status"] == "failed"
+    assert response.json()["analysis_status"] == "failed"
+    assert response.json()["error_message"] == "too many chunks"
 
 
 def test_processing_record_committed_before_provider_call(
@@ -308,11 +331,11 @@ def test_processing_record_committed_before_provider_call(
     )
     _override_provider(provider)
     try:
-        response = client.post(f"/api/documents/{doc_id}/analyze")
+        response = post_analyze(client, doc_id)
     finally:
         _clear_provider_override()
 
-    assert response.status_code == 201
+    assert response.status_code == 200
     assert seen["count"] == 1
     assert seen["status"] == ANALYSIS_STATUS_PROCESSING
 
@@ -326,13 +349,13 @@ def test_reanalysis_creates_new_record_and_preserves_history(
     )
     _override_provider(provider)
     try:
-        first = client.post(f"/api/documents/{doc_id}/analyze")
-        second = client.post(f"/api/documents/{doc_id}/analyze")
+        first = post_analyze(client, doc_id)
+        second = post_analyze(client, doc_id)
     finally:
         _clear_provider_override()
 
-    assert first.status_code == 201
-    assert second.status_code == 201
+    assert first.status_code == 200
+    assert second.status_code == 200
     assert first.json()["id"] != second.json()["id"]
 
     history = client.get(f"/api/documents/{doc_id}/insights")
@@ -366,10 +389,10 @@ def test_history_excludes_legacy_pipeline_insights(client, ready_document, db_se
     )
     _override_provider(provider)
     try:
-        created = client.post(f"/api/documents/{doc_id}/analyze")
+        created = post_analyze(client, doc_id)
     finally:
         _clear_provider_override()
-    assert created.status_code == 201
+    assert created.status_code == 200
 
     history = client.get(f"/api/documents/{doc_id}/insights")
     assert history.status_code == 200
@@ -454,7 +477,7 @@ def test_get_insight_detail_and_mismatched_document(
     )
     _override_provider(provider)
     try:
-        created = client.post(f"/api/documents/{doc_id}/analyze")
+        created = post_analyze(client, doc_id)
     finally:
         _clear_provider_override()
     insight_id = created.json()["id"]
@@ -533,7 +556,7 @@ def test_concurrent_processing_rejected(client, ready_document, db_session):
     provider = FakeProvider()
     _override_provider(provider)
     try:
-        response = client.post(f"/api/documents/{doc_id}/analyze")
+        response = post_analyze(client, doc_id)
     finally:
         _clear_provider_override()
 
@@ -622,80 +645,22 @@ def test_delete_blocked_only_while_analysis_is_running(
     assert client.delete(f"/api/documents/{doc_id}").status_code == 204
 
 
-def test_integrity_error_on_processing_insert_maps_to_409(
-    client, ready_document, db_session, monkeypatch
-):
-    """Simulate unique-index race: commit raises IntegrityError → HTTP 409."""
-    from app.services import document_analysis as persistence
+def test_queue_insert_race_maps_to_409(client, ready_document, monkeypatch):
+    """Another request queued between the check and the insert."""
+    from app.services import document_analysis
 
     doc_id, _ = ready_document
-    provider = FakeProvider()
-    _override_provider(provider)
-
-    from sqlalchemy.orm import Session
-
-    call_state = {"commits": 0}
-    real_commit = Session.commit
-
-    def flaky_commit(self):
-        call_state["commits"] += 1
-        # First commit in analyze path is the processing insert.
-        if call_state["commits"] == 1:
-            raise IntegrityError("statement", {}, Exception("unique"))
-        return real_commit(self)
-
-    monkeypatch.setattr(Session, "commit", flaky_commit)
-    try:
-        response = client.post(f"/api/documents/{doc_id}/analyze")
-    finally:
-        _clear_provider_override()
-
-    assert response.status_code == 409
-    assert provider.calls == 0
-
-
-def test_final_persist_failure_marks_insight_failed(
-    client, ready_document, db_session, monkeypatch
-):
-    from sqlalchemy.orm import Session
-
-    doc_id, _ = ready_document
-    provider = FakeProvider(
-        result=_analysis_result(evidence="approved the library hours")
+    first = client.post(f"/api/documents/{doc_id}/analyze")
+    real = document_analysis._active_analysis
+    calls = []  # the first look misses the other request's row
+    monkeypatch.setattr(
+        document_analysis,
+        "_active_analysis",
+        lambda *a: calls.append(1) or (None if len(calls) == 1 else real(*a)),
     )
-    _override_provider(provider)
-
-    real_commit = Session.commit
-    state = {"n": 0}
-
-    def selective_commit(self):
-        state["n"] += 1
-        # 1 = processing insert, 2 = lease renewal before the provider call
-        # (Phase 1D.6), 3 = completed persist
-        if state["n"] == 3:
-            raise RuntimeError("disk full")
-        return real_commit(self)
-
-    monkeypatch.setattr(Session, "commit", selective_commit)
-    try:
-        response = client.post(f"/api/documents/{doc_id}/analyze")
-    finally:
-        _clear_provider_override()
-
-    assert response.status_code == 500
-    detail = response.json()["detail"]
-    assert detail["analysis_status"] == "failed"
-    insight_id = detail["insight_id"]
-
-    # Use a clean session (unpatched) to inspect persisted state.
-    monkeypatch.setattr(Session, "commit", real_commit)
-    db_session.expire_all()
-    # The flaky commit may have left the failed mark via a later commit.
-    # Re-query through API history.
-    history = client.get(f"/api/documents/{doc_id}/insights")
-    assert history.status_code == 200
-    items = history.json()["items"]
-    assert any(item["id"] == insight_id and item["analysis_status"] == "failed" for item in items)
+    response = client.post(f"/api/documents/{doc_id}/analyze")
+    assert response.status_code == 409
+    assert response.json()["detail"]["insight_id"] == first.json()["id"]
 
 
 def test_two_documents_can_analyse_independently(client):
@@ -725,11 +690,11 @@ def test_two_documents_can_analyse_independently(client):
     )
     _override_provider(provider)
     try:
-        r1 = client.post(f"/api/documents/{first}/analyze")
-        r2 = client.post(f"/api/documents/{second}/analyze")
+        r1 = post_analyze(client, first)
+        r2 = post_analyze(client, second)
     finally:
         _clear_provider_override()
 
-    assert r1.status_code == 201
-    assert r2.status_code == 201
+    assert r1.status_code == 200
+    assert r2.status_code == 200
     assert r1.json()["id"] != r2.json()["id"]

@@ -2,7 +2,8 @@
 
 All routes require a session and inherit document ownership (Phase 1D.6).
 Analyze is a state change and also requires Origin + CSRF. Ownership is
-resolved before any Insight row is written or any provider call is made.
+resolved before any Insight row is written. Provider calls happen only in the
+worker (``python -m app.worker``), never in a request.
 """
 
 from __future__ import annotations
@@ -10,9 +11,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_document_analysis_service
 from app.auth.dependencies import get_current_user, require_csrf_user
-from app.ai.services.analysis_service import DocumentAnalysisService
 from app.database import get_db
 from app.models import Insight, User
 from app.schemas.insights import (
@@ -21,15 +20,16 @@ from app.schemas.insights import (
     InsightHistoryResponse,
 )
 from app.services.document_analysis import (
-    AnalysisExecutionError,
     AnalysisInProgressError,
+    AnalysisQuotaExceededError,
     DocumentNotAnalysableError,
     DocumentNotFoundError,
     InsightNotFoundError,
+    cancel_analysis,
     get_analysis_insight,
     get_latest_completed_analysis,
     list_analysis_history,
-    run_document_analysis,
+    request_analysis,
 )
 
 router = APIRouter()
@@ -48,6 +48,9 @@ def _detail_response(insight: Insight) -> InsightDetailResponse:
         generated_at=insight.generated_at,
         completed_at=insight.completed_at,
         error_message=insight.error_message,
+        attempts=insight.attempts,
+        progress_done=insight.progress_done,
+        progress_total=insight.progress_total,
         summary=insight.summary,
         result_json=insight.result_json if status == "completed" else None,
     )
@@ -66,6 +69,9 @@ def _history_item(insight: Insight) -> InsightHistoryItem:
         generated_at=insight.generated_at,
         completed_at=insight.completed_at,
         error_message=insight.error_message,
+        attempts=insight.attempts,
+        progress_done=insight.progress_done,
+        progress_total=insight.progress_total,
         summary=insight.summary,
     )
 
@@ -73,23 +79,25 @@ def _history_item(insight: Insight) -> InsightHistoryItem:
 @router.post(
     "/{document_id}/analyze",
     response_model=InsightDetailResponse,
-    status_code=201,
+    status_code=202,
 )
 def analyze_document_endpoint(
     document_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(require_csrf_user),
-    analysis_service: DocumentAnalysisService = Depends(get_document_analysis_service),
 ):
-    """Explicitly analyse a ready document. Each call appends a new Insight."""
+    """Queue an analysis. Poll the returned insight until it is finished."""
     try:
-        insight = run_document_analysis(
-            db, document_id, analysis_service, owner_id=user.id
-        )
+        insight = request_analysis(db, document_id, owner_id=user.id)
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Document not found") from exc
     except DocumentNotAnalysableError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    except AnalysisQuotaExceededError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "analysis_quota_exceeded", "message": str(exc)},
+        ) from exc
     except AnalysisInProgressError as exc:
         raise HTTPException(
             status_code=409,
@@ -98,15 +106,26 @@ def analyze_document_endpoint(
                 "insight_id": exc.insight_id,
             },
         ) from exc
-    except AnalysisExecutionError as exc:
-        detail = {
-            "message": str(exc),
-            "insight_id": exc.insight.id,
-            "analysis_status": exc.insight.analysis_status,
-        }
-        if exc.code:
-            detail["code"] = exc.code
-        raise HTTPException(status_code=exc.status_code, detail=detail) from exc
+    return _detail_response(insight)
+
+
+@router.post(
+    "/{document_id}/insights/{insight_id}/cancel",
+    response_model=InsightDetailResponse,
+)
+def cancel_analysis_endpoint(
+    document_id: int,
+    insight_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_csrf_user),
+):
+    """Cancel a queued or running analysis. Finished analyses are unchanged."""
+    try:
+        insight = cancel_analysis(db, document_id, insight_id, owner_id=user.id)
+    except DocumentNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Document not found") from exc
+    except InsightNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Insight not found") from exc
     return _detail_response(insight)
 
 

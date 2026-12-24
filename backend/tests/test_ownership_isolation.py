@@ -26,6 +26,7 @@ from tests.test_analysis_api import (
     FakeProvider,
     _clear_provider_override,
     _override_provider,
+    post_analyze,
 )
 
 TEXT = b"The council approved the library hours for evenings."
@@ -65,8 +66,8 @@ def alice_doc(alice):
 
 @pytest.fixture
 def alice_insight(alice, alice_doc, provider):
-    response = alice.post(f"/api/documents/{alice_doc}/analyze")
-    assert response.status_code == 201, response.text
+    response = post_analyze(alice, alice_doc)
+    assert response.status_code == 200, response.text
     return response.json()["id"]
 
 
@@ -149,6 +150,7 @@ def test_insight_not_reachable_through_own_document(alice, bob, alice_insight):
 
 def test_only_the_owner_can_delete_a_document_with_insights(alice, bob, alice_doc, alice_insight):
     assert bob.delete(f"/api/documents/{alice_doc}").status_code == 404
+    assert alice.get(f"/api/documents/{alice_doc}/insights/{alice_insight}").status_code == 200
     assert alice.delete(f"/api/documents/{alice_doc}").status_code == 204
 
 

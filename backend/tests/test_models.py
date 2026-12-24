@@ -133,6 +133,11 @@ def test_insights_table_matches_schema():
         "error_message",
         "completed_at",
         "lease_expires_at",
+        "attempts",
+        "progress_done",
+        "progress_total",
+        "input_tokens",
+        "output_tokens",
     ]
     assert table.c.lease_expires_at.nullable is True
     assert table.c.lease_expires_at.type.impl.timezone is True
@@ -161,12 +166,13 @@ def test_insights_table_matches_schema():
     assert {index.name for index in table.indexes} == {
         "idx_insights_document_id",
         "idx_insights_document_id_generated_at",
-        "uq_insights_one_processing_per_document",
+        "uq_insights_one_active_per_document",
+        "ix_insights_queued",
     }
     processing_index = next(
         index
         for index in table.indexes
-        if index.name == "uq_insights_one_processing_per_document"
+        if index.name == "uq_insights_one_active_per_document"
     )
     assert processing_index.unique is True
 

@@ -28,6 +28,10 @@ class ProviderRequestError(ProviderError):
     """Raised for non-auth, non-timeout API or transport failures."""
 
 
+class ProviderTransientError(ProviderRequestError):
+    """The provider rejected the call without doing the work (429 or 5xx)."""
+
+
 class ProviderInvalidResponseError(ProviderError):
     """Raised when the provider returns data that fails schema validation."""
 
@@ -38,16 +42,23 @@ class ProviderIncompleteResponseError(ProviderError):
 
 @dataclass(frozen=True)
 class AnalysisRequest:
-    """Prepared text ready for provider analysis.
+    """One provider call.
 
-    Chunking and prompt construction belong to a later orchestration layer.
+    ``instructions`` is written by CivicLens. ``text`` comes from an uploaded
+    document and is untrusted: providers must send it as data in a separate
+    message, never joined to the instructions.
     """
 
     text: str
+    instructions: str = ""
 
 
 class AnalysisProvider(ABC):
     """Contract for document analysis backends."""
+
+    # Totals over this instance's calls. The worker builds one per job.
+    input_tokens: int = 0
+    output_tokens: int = 0
 
     @property
     @abstractmethod

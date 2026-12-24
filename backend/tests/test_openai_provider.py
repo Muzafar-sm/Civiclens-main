@@ -157,7 +157,7 @@ def test_truncated_response_raises_incomplete():
     client.beta.chat.completions.parse.return_value = completion
     provider._client = client
 
-    with pytest.raises(ProviderIncompleteResponseError, match="truncated"):
+    with pytest.raises(ProviderIncompleteResponseError, match="output limit"):
         provider.analyze(AnalysisRequest(text="text"))
 
 

@@ -24,7 +24,10 @@ _POSTGRES_SCHEMES = ("postgresql://", "postgresql+psycopg2://")
 _DEFAULT_DOCUMENT_STORAGE_DIR = _REPO_ROOT / ".data" / "documents"
 _DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 # Configurable default; override with OPENAI_MODEL. Not assumed permanently valid.
-_DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+_DEFAULT_OPENAI_MODEL = "gpt-6-luna"
+# USD per million (input, output) tokens, read from OpenAI's price list on
+# 2026-12-24. Used only to estimate cost before an analysis starts.
+_MODEL_PRICES = {"gpt-6-luna": (0.10, 0.50), "gpt-4o-mini": (0.15, 0.60)}
 _DEFAULT_OPENAI_TIMEOUT = 60.0
 # Hard wall-clock limit for one provider call (no SDK retries). See Stage 4.
 _DEFAULT_OPENAI_CALL_DEADLINE = 120.0
@@ -34,8 +37,9 @@ _DEFAULT_ANALYSIS_LEASE_SECONDS = 300
 # Conservative analysis-engine defaults (Phase 1D.2). Character-based chunking.
 _DEFAULT_ANALYSIS_CHUNK_SIZE = 4000
 _DEFAULT_ANALYSIS_CHUNK_OVERLAP = 400
-_DEFAULT_ANALYSIS_MAX_CHUNKS = 40
-_DEFAULT_ANALYSIS_MAX_PROVIDER_CALLS = 45
+# About 150 pages of 3,000 characters.
+_DEFAULT_ANALYSIS_MAX_CHUNKS = 150
+_DEFAULT_ANALYSIS_MAX_PROVIDER_CALLS = 151
 _DEFAULT_ANALYSIS_MAX_OUTPUT_TOKENS = 4096
 _DEFAULT_ANALYSIS_CHARS_PER_TOKEN = 4.0
 # Server-side sessions (Phase 1D.6). Cookie value is an opaque random token.
@@ -102,11 +106,25 @@ class Settings(BaseSettings):
     # Optional. Required only when OpenAIAnalysisProvider is used.
     openai_api_key: str | None = None
     openai_model: str = _DEFAULT_OPENAI_MODEL
+    # "none" keeps the output budget for the answer. Set it empty for a model that
+    # does not accept the parameter, such as gpt-4o-mini.
+    openai_reasoning_effort: Literal["", "none", "minimal", "low", "medium", "high"] = "none"
     openai_timeout: float = _DEFAULT_OPENAI_TIMEOUT
     # Total wall-clock deadline per provider call, enforced by closing the client.
     openai_call_deadline_seconds: float = _DEFAULT_OPENAI_CALL_DEADLINE
     # Processing lease renewed before each provider call (database clock).
     analysis_lease_seconds: int = _DEFAULT_ANALYSIS_LEASE_SECONDS
+    # Runs of one job, counting a restart after a crashed worker.
+    analysis_max_attempts: int = 2
+    # One run of one analysis. Finished parts are kept when it is reached.
+    analysis_max_seconds: float = 3600.0
+    # Refuse an analysis whose estimated maximum cost is higher.
+    analysis_max_cost_usd: float = 1.0
+    # USD per million tokens. Known for the models in _MODEL_PRICES; required for others.
+    openai_input_price: float | None = None
+    openai_output_price: float | None = None
+    # Analyses one user may request in 24 hours (cost control).
+    analysis_daily_limit_per_user: int = 50
     # Document analysis engine (Phase 1D.2). Used by app.ai.services.
     analysis_chunk_size: int = _DEFAULT_ANALYSIS_CHUNK_SIZE
     analysis_chunk_overlap: int = _DEFAULT_ANALYSIS_CHUNK_OVERLAP
@@ -241,6 +259,8 @@ class Settings(BaseSettings):
         "analysis_max_chunks",
         "analysis_max_provider_calls",
         "analysis_max_output_tokens",
+        "analysis_max_attempts",
+        "analysis_daily_limit_per_user",
     )
     @classmethod
     def analysis_positive_limits(cls, value: int) -> int:
@@ -310,6 +330,34 @@ class Settings(BaseSettings):
                 f"{LEASE_SAFETY_MARGIN_SECONDS} (got {self.analysis_lease_seconds}, "
                 f"need >= {required:g})"
             )
+        return self
+
+    @field_validator("openai_input_price", "openai_output_price", mode="before")
+    @classmethod
+    def empty_price_is_unset(cls, value):
+        return None if value == "" else value
+
+    @field_validator("analysis_max_seconds", "analysis_max_cost_usd")
+    @classmethod
+    def analysis_ceilings_positive(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("ANALYSIS_MAX_SECONDS and ANALYSIS_MAX_COST_USD must be > 0")
+        return value
+
+    @model_validator(mode="after")
+    def model_prices_known(self) -> "Settings":
+        known = _MODEL_PRICES.get(self.openai_model, (None, None))
+        if self.openai_input_price is None:
+            self.openai_input_price = known[0]
+        if self.openai_output_price is None:
+            self.openai_output_price = known[1]
+        if self.openai_input_price is None or self.openai_output_price is None:
+            raise ValueError(
+                f"No price is known for OPENAI_MODEL={self.openai_model}. Set "
+                "OPENAI_INPUT_PRICE and OPENAI_OUTPUT_PRICE in USD per million tokens."
+            )
+        if self.openai_input_price < 0 or self.openai_output_price < 0:
+            raise ValueError("OPENAI_INPUT_PRICE and OPENAI_OUTPUT_PRICE must not be negative")
         return self
 
     @model_validator(mode="after")

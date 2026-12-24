@@ -22,14 +22,14 @@ from app.models.types import UTCDateTime
 # JSONB on PostgreSQL; plain JSON on SQLite test databases.
 _InsightJSON = JSON().with_variant(JSONB(astext_type=Text()), "postgresql")
 
-# At most one in-flight analysis per document. Legacy/pipeline rows have
-# analysis_status NULL and are unaffected. SQLite tests use sqlite_where.
-_PROCESSING_UNIQUE = Index(
-    "uq_insights_one_processing_per_document",
+# At most one queued or running analysis per document. Legacy/pipeline rows
+# have analysis_status NULL and are unaffected. SQLite tests use sqlite_where.
+_ACTIVE_UNIQUE = Index(
+    "uq_insights_one_active_per_document",
     "document_id",
     unique=True,
-    postgresql_where=text("analysis_status = 'processing'"),
-    sqlite_where=text("analysis_status = 'processing'"),
+    postgresql_where=text("analysis_status IN ('queued', 'processing')"),
+    sqlite_where=text("analysis_status IN ('queued', 'processing')"),
 )
 
 
@@ -84,7 +84,13 @@ class Insight(Base):
     __table_args__ = (
         Index("idx_insights_document_id", "document_id"),
         Index("idx_insights_document_id_generated_at", "document_id", "generated_at"),
-        _PROCESSING_UNIQUE,
+        _ACTIVE_UNIQUE,
+        Index(
+            "ix_insights_queued",
+            "id",
+            postgresql_where=text("analysis_status = 'queued'"),
+            sqlite_where=text("analysis_status = 'queued'"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -109,5 +115,15 @@ class Insight(Base):
     # Phase 1D.6 processing lease (database clock, UTC). NULL on legacy rows
     # and on rows created before the lease migration.
     lease_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+    # Phase 1F job state. ``attempts`` is also the fencing token: a worker may
+    # write only while the row still carries the attempt number it claimed.
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    progress_done: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    progress_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     document: Mapped[Document] = relationship(back_populates="insights")
