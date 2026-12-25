@@ -110,7 +110,7 @@ describe("ask page", () => {
       body: ++polls < 3 ? question(3, { status: "processing" }) : answered(3),
     });
     const input = await open();
-    expect(screen.getByText(/are sent to the AI provider/)).toBeTruthy();
+    expect(screen.getByText(/are sent to Google Gemini/)).toBeTruthy();
     fireEvent.change(input, { target: { value: " When is it due? " } });
     fireEvent.submit(input.form as HTMLFormElement);
     fireEvent.submit(input.form as HTMLFormElement); // double click
@@ -152,7 +152,7 @@ describe("ask page", () => {
   it("shows failures, the daily limit and a missing question", async () => {
     routes["GET /api/questions/6"] = () => ({
       status: 200,
-      body: question(6, { status: "failed", error_message: "OpenAI request timed out." }),
+      body: question(6, { status: "failed", error_message: "The AI service took too long to answer." }),
     });
     routes["GET /api/questions/9"] = () => ({ status: 404, body: { detail: "Question not found" } });
     routes["POST /api/questions"] = () => ({
@@ -160,7 +160,7 @@ describe("ask page", () => {
       body: { detail: { code: "question_quota_exceeded", message: "You have reached the limit." } },
     });
     const input = await open("/ask?id=6");
-    await screen.findByText("OpenAI request timed out.");
+    await screen.findByText("The AI service took too long to answer.");
     fireEvent.change(input, { target: { value: "Another?" } });
     fireEvent.submit(input.form as HTMLFormElement);
     await screen.findByText("You have reached the limit.");

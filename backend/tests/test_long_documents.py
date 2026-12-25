@@ -35,6 +35,14 @@ def report(pages: int) -> str:
     )
 
 
+@pytest.fixture(autouse=True)
+def small_parts(monkeypatch):
+    """About one part per page, whatever the defaults and prices are."""
+    monkeypatch.setenv("ANALYSIS_CHUNK_SIZE", "4000")
+    monkeypatch.setenv("ANALYSIS_MAX_COST_USD", "10")
+    get_settings.cache_clear()
+
+
 class Reader(FakeProvider):
     """Reports the first and last item of each chunk, so parts can be told apart."""
 
@@ -226,17 +234,17 @@ def test_cost_ceiling_is_checked_before_the_job(client, monkeypatch):
     monkeypatch.setenv("ANALYSIS_MAX_COST_USD", "0.01")
     get_settings.cache_clear()
     response = client.post(f"/api/documents/{doc_id}/analyze")
-    assert response.status_code == 413 and "could cost up to $0.0" in response.json()["detail"]
+    assert response.status_code == 413 and "could cost up to $" in response.json()["detail"]
 
 
 def test_cost_estimate_covers_actual_usage_and_every_script():
-    settings = make_settings()
+    settings = make_settings(analysis_chunk_size=8000, analysis_max_cost_usd=2.5)
     for text in (report(100), "समिति ने वार्ड के लिए राशि मंजूर की। " * 8000):
         plan = plan_analysis(text, settings)
         # Real use can reach the output limit on each call, and never exceeds one
         # input token per byte.
         sent = sum(len(c.text.encode()) for c in plan.chunks)
-        spent = (sent * 0.10 + plan.provider_calls * 4096 * 0.50) / 1e6
+        spent = (sent * 0.30 + plan.provider_calls * 8192 * 2.50) / 1e6
         assert spent < plan.max_cost_usd <= settings.analysis_max_cost_usd
 
 

@@ -52,7 +52,7 @@ const Footer: React.FC = () => {
               </li>
               <li>
                 <Link href="/terms" className="text-gray-600 hover:text-primary-700 text-sm">
-                  Terms of Service
+                  Terms and Conditions
                 </Link>
               </li>
               <li>

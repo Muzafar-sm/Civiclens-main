@@ -1,4 +1,4 @@
-"""OpenAI-backed analysis provider.
+"""Analysis provider for any OpenAI-compatible API. Google Gemini by default.
 
 Does not construct prompts, chunk documents, or persist results. Those belong
 to a later orchestration phase. The client is created lazily on first use.
@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import threading
 from typing import Any, NoReturn, TypeVar
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ValidationError
 
@@ -40,7 +41,11 @@ from app.core.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
-_PROVIDER_NAME = "openai"
+# Stored with each analysis and shown in its history.
+_PROVIDER_NAMES = {
+    "generativelanguage.googleapis.com": "gemini",
+    "api.openai.com": "openai",
+}
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -52,7 +57,8 @@ class OpenAIAnalysisProvider(AnalysisProvider):
 
     @property
     def provider_name(self) -> str:
-        return _PROVIDER_NAME
+        host = urlsplit(self._settings.openai_base_url).hostname
+        return _PROVIDER_NAMES.get(host, "custom")
 
     @property
     def model_name(self) -> str:
@@ -62,7 +68,7 @@ class OpenAIAnalysisProvider(AnalysisProvider):
         key = self._settings.openai_api_key
         if not key or not key.strip():
             raise ProviderConfigurationError(
-                "OPENAI_API_KEY is not configured. Set it before using the OpenAI provider."
+                "OPENAI_API_KEY is not configured. Set it to the key of the AI service."
             )
         return key.strip()
 
@@ -105,7 +111,7 @@ class OpenAIAnalysisProvider(AnalysisProvider):
             try:
                 client.close()  # aborts the in-flight HTTP request
             except Exception:  # pragma: no cover - best effort
-                logger.warning("Closing the OpenAI client at the deadline failed")
+                logger.warning("Closing the AI client at the deadline failed")
 
         timer = threading.Timer(self._settings.openai_call_deadline_seconds, _abort_at_deadline)
         timer.daemon = True
@@ -148,24 +154,24 @@ class OpenAIAnalysisProvider(AnalysisProvider):
         self._count_usage(completion)
         choice = completion.choices[0] if completion.choices else None
         if choice is None:
-            raise ProviderIncompleteResponseError("OpenAI returned no choices.")
+            raise ProviderIncompleteResponseError("The AI service returned no choices.")
 
         finish_reason = getattr(choice, "finish_reason", None)
         if finish_reason == "content_filter":
             raise ProviderIncompleteResponseError(
-                "OpenAI refused the request due to content filtering."
+                "The AI service refused the request due to content filtering."
             )
         if finish_reason == "length":
             raise self._output_limit_error(completion)
 
         message = choice.message
         if getattr(message, "refusal", None):
-            raise ProviderIncompleteResponseError("OpenAI refused to answer.")
+            raise ProviderIncompleteResponseError("The AI service refused to answer.")
 
         parsed = getattr(message, "parsed", None)
         if parsed is None:
             raise ProviderIncompleteResponseError(
-                "OpenAI did not return a parsed structured response."
+                "The AI service did not return a structured response."
             )
 
         if isinstance(parsed, schema):
@@ -174,9 +180,9 @@ class OpenAIAnalysisProvider(AnalysisProvider):
         try:
             return schema.model_validate(parsed)
         except ValidationError as exc:
-            logger.warning("OpenAI structured response failed schema validation")
+            logger.warning("The structured response failed schema validation")
             raise ProviderInvalidResponseError(
-                "OpenAI response failed schema validation."
+                "The AI service response failed schema validation."
             ) from exc
 
     def _check_context(self, request: AnalysisRequest) -> None:
@@ -212,7 +218,7 @@ class OpenAIAnalysisProvider(AnalysisProvider):
         reasoning = getattr(details, "reasoning_tokens", None) or 0
         spent = f", {reasoning} of them on reasoning" if reasoning else ""
         return ProviderIncompleteResponseError(
-            "OpenAI reached the output limit of "
+            "The AI service reached the output limit of "
             f"{self._settings.analysis_max_output_tokens} tokens{spent}, before the "
             "answer was complete."
         )
@@ -228,7 +234,7 @@ class OpenAIAnalysisProvider(AnalysisProvider):
                 LengthFinishReasonError,
             )
         except ImportError:
-            raise ProviderRequestError("OpenAI request failed.") from exc
+            raise ProviderRequestError("The request to the AI service failed.") from exc
 
         # parse() raises these two itself, so no completion is returned.
         if isinstance(exc, LengthFinishReasonError):
@@ -236,22 +242,22 @@ class OpenAIAnalysisProvider(AnalysisProvider):
             raise self._output_limit_error(exc.completion) from exc
         if isinstance(exc, ContentFilterFinishReasonError):
             raise ProviderIncompleteResponseError(
-                "OpenAI refused the request due to content filtering."
+                "The AI service refused the request due to content filtering."
             ) from exc
         if isinstance(exc, AuthenticationError):
-            raise ProviderAuthenticationError("OpenAI authentication failed.") from exc
+            raise ProviderAuthenticationError("The AI service rejected the API key.") from exc
         if isinstance(exc, APITimeoutError):
             raise ProviderTimeoutError("The AI service took too long to answer.") from exc
         if isinstance(exc, APIConnectionError):
-            raise ProviderRequestError("OpenAI connection failed.") from exc
+            raise ProviderRequestError("The AI service could not be reached.") from exc
         if isinstance(exc, APIStatusError):
             transient = exc.status_code >= 500 or (
                 exc.status_code == 429 and exc.code != "insufficient_quota"
             )
             error = ProviderTransientError if transient else ProviderRequestError
-            raise error(f"OpenAI API error (status {exc.status_code}).") from exc
+            raise error(f"AI service error (status {exc.status_code}).") from exc
         if isinstance(exc, ValidationError):
             raise ProviderInvalidResponseError(
-                "OpenAI response failed schema validation."
+                "The AI service response failed schema validation."
             ) from exc
-        raise ProviderRequestError("OpenAI request failed.") from exc
+        raise ProviderRequestError("The request to the AI service failed.") from exc

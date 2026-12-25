@@ -229,7 +229,7 @@ export default function AskQuestions({ documentId, selectedId, onSelect }: AskQu
         )}
         <p id="question-help" className="mt-2 text-sm text-gray-500">
           The answer uses only {inDocument ? 'this document' : 'your own documents'}. The
-          passages that match best, and your question, are sent to the AI provider.
+          passages that match best, and your question, are sent to Google Gemini.
         </p>
       </form>
 

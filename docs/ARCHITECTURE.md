@@ -8,12 +8,12 @@ graph LR
   API --> PG[(PostgreSQL)]
   API --> Files[(document volume)]
   Worker[Analysis workers] --> PG
-  Worker -->|document text| OpenAI
+  Worker -->|document text| Gemini[Google Gemini]
   Answerer[Question worker] --> PG
-  Answerer -->|matching passages| OpenAI
+  Answerer -->|matching passages| Gemini
 ```
 
-One server runs everything through Docker Compose. The API never calls OpenAI and does not hold the key; the workers do.
+One server runs everything through Docker Compose. The API never calls Gemini and does not hold the key; the workers do. They use Gemini's OpenAI-compatible API, so the settings are named `OPENAI_...` and another compatible service can replace it.
 
 ## Decisions
 
@@ -40,15 +40,15 @@ One server runs everything through Docker Compose. The API never calls OpenAI an
 
 ## Long documents
 
-A document is split into chunks of up to 4,000 characters, one provider call each, plus one call for the summary.
+A document is split into chunks of up to 8,000 characters, one provider call each, plus one call for the summary.
 
 | Limit | Default | When it is reached |
 |---|---|---|
 | Upload | 10 MB | 413 |
 | Extracted text | 5 million characters | The document is marked failed |
-| Chunks | 150, about 150 full pages | 413 before queueing |
-| Estimated maximum cost | $1.00 | 413 before queueing |
-| One provider call | 120 seconds, 4,096 output tokens | The analysis fails |
+| Chunks | 150, more than 300 full pages | 413 before queueing |
+| Estimated maximum cost | $1.00, about 65 full pages at the paid Gemini price | 413 before queueing |
+| One provider call | 180 seconds, 8,192 output tokens including thinking | The analysis fails |
 | One run | 3,600 seconds | The analysis fails |
 
 Before each call the worker saves the finished chunks in `insights.result_json`. After a crash, restart, failure or cancellation, the next run continues from them, so at most the interrupted call is paid for twice. Saved parts are used only if the text, prompt, model and chunk settings are the same. They stay on the failed or cancelled row until they are used or the document is deleted, and the API never returns them.
@@ -124,8 +124,8 @@ Another user's document or question always looks like a missing one (404).
 
 - Search returns at most 50 passages and has no paging. The page shows the best 10. The API does not report where a word matched, so the page highlights only words exactly as typed. A passage reports the heading it begins under, which may not be the heading above the match.
 - No semantic search: search and questions match words, not meaning. See the [design](PHASE_1E_DESIGN.md).
-- Reports longer than about 150 full pages are refused.
-- `gpt-6-luna` has only been tested against a local stand-in, never through a real call. A small local model has completed real questions and analyses; see [LOCAL_AI.md](LOCAL_AI.md).
+- Reports longer than about 65 full pages are refused with the default cost limit. `ANALYSIS_MAX_COST_USD=2.5` allows about 150. Longer ones have not been tested.
+- `gemini-3.5-flash-lite` has completed one real analysis and answered a real question. That is not a measurement.
 - Jobs run in order, so a few very long reports can keep every worker busy.
 - No OCR: scanned PDFs are stored but cannot be analysed.
 - An upload holds a database connection while its text is extracted. Many slow PDFs at once can delay other requests.

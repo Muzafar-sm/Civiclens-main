@@ -20,7 +20,19 @@ Check afterwards:
 2. Sign in, upload a document, run an analysis, delete the document.
 3. `docker compose ... ps` shows backend and workers as healthy.
 4. Set up the [scheduled backups and alerts](OPERATIONS.md#set-up-alerts-and-backups), and restore one backup on another machine.
-5. Read the privacy policy, terms and disclaimer pages as the responsible organisation. They are drafts, not legal advice.
+5. Read the privacy policy, terms and disclaimer pages as the responsible organisation. They are drafts, not legal advice. They name Google Gemini, so change them if you use another AI service.
+
+## Google Gemini
+
+Use a key from a Google Cloud project **with billing switched on**. The [Gemini API terms](https://aistudio.google.com/docs/terms), read on 25 December 2026, say:
+
+| | Without billing (free) | With billing (paid) |
+|---|---|---|
+| Google uses the text to improve its products | Yes, and people may read it | No |
+| Confidential or personal documents | Not allowed | Covered by Google's data processing addendum |
+| Users in the EEA, Switzerland or the UK | Not allowed | Allowed |
+
+All users must be at least 18. The privacy policy tells users to ask you which plan the server uses.
 
 ## Updates and rollback
 
@@ -43,9 +55,10 @@ Set in `deploy/production.env`:
 |---|---|
 | `DOMAIN` | Public host name. Changing it needs a frontend rebuild. |
 | `POSTGRES_PASSWORD` | Letters and digits only |
-| `OPENAI_API_KEY` | Used by the workers only |
+| `OPENAI_API_KEY` | The Gemini key. Used by the workers only |
+| `OPENAI_BASE_URL` | Only for another OpenAI-compatible service. Default: Google Gemini |
 | `OPENAI_MODEL`, `OPENAI_REASONING_EFFORT` | A model without a known price also needs `OPENAI_INPUT_PRICE` and `OPENAI_OUTPUT_PRICE` |
-| `ANALYSIS_MAX_COST_USD` | Refuse an analysis whose estimated maximum cost is higher |
+| `ANALYSIS_MAX_COST_USD` | Refuse an analysis whose estimated maximum cost is higher. 1.0 allows about 65 full pages, 2.5 about 150 |
 | `ANALYSIS_WORKERS` | Analyses that run at the same time |
 | `ANALYSIS_DAILY_LIMIT_PER_USER`, `QUESTIONS_DAILY_LIMIT_PER_USER` | Cost control |
 

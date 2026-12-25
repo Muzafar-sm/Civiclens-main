@@ -74,15 +74,16 @@ def test_default_configuration(clean_env):
     ) or settings.document_storage_dir.replace("\\", "/").endswith(".data/documents")
     assert settings.max_upload_bytes == 10 * 1024 * 1024
     assert settings.openai_api_key is None
-    assert settings.openai_model == "gpt-6-luna"
-    assert settings.openai_reasoning_effort == "none"
-    assert (settings.openai_input_price, settings.openai_output_price) == (0.10, 0.50)
-    assert settings.openai_timeout == 60.0
-    assert settings.analysis_chunk_size == 4000
+    assert settings.openai_model == "gemini-3.5-flash-lite"
+    assert settings.openai_base_url.startswith("https://generativelanguage.googleapis.com/")
+    assert settings.openai_reasoning_effort == "low"
+    assert (settings.openai_input_price, settings.openai_output_price) == (0.30, 2.50)
+    assert settings.openai_timeout == 120.0
+    assert settings.analysis_chunk_size == 8000
     assert settings.analysis_chunk_overlap == 400
     assert settings.analysis_max_chunks == 150
     assert settings.analysis_max_provider_calls == 151
-    assert settings.analysis_max_output_tokens == 4096
+    assert settings.analysis_max_output_tokens == 8192
     assert settings.analysis_chars_per_token == 4.0
 
 

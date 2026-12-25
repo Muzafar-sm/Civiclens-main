@@ -53,7 +53,7 @@ services:
     environment:
       - DATABASE_URL=postgresql://admin:secret@postgres:5432/civiclens
     command: ["python", "-m", "app.worker"]
-    stop_grace_period: 150s
+    stop_grace_period: 210s
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -51,25 +51,18 @@ The answers about the short notices were correct. On the report, the model quote
 - Ollama cuts input that does not fit its context **without an error**. `OPENAI_CONTEXT_TOKENS` makes CivicLens refuse such input instead. Keep it equal to `num_ctx` in the Modelfile.
 - `qwen3:1.7b` needs less memory, but in one test CivicLens had to drop all of its findings.
 
-## A free online service
+## Gemini's free plan
 
-For documents that are **already public**, Google's Gemini has a free tier with daily limits. Google [uses free-tier content to improve its products](https://aistudio.google.com/docs/pricing), so never send confidential documents. Replace the block above with this and your own key from [AI Studio](https://aistudio.google.com/apikey):
+Google Gemini is the default service. For documents that are **already public**, it has a free plan with daily limits. Google [uses free-plan content to improve its products](https://aistudio.google.com/docs/pricing), so never send confidential documents. Replace the block above with this and your own key from [AI Studio](https://aistudio.google.com/apikey):
 
 ```
-OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
 OPENAI_API_KEY=your-gemini-key
-OPENAI_MODEL=gemini-3.5-flash-lite
-OPENAI_REASONING_EFFORT=low
 OPENAI_INPUT_PRICE=0
 OPENAI_OUTPUT_PRICE=0
-OPENAI_TIMEOUT=120
-OPENAI_CALL_DEADLINE_SECONDS=180
-ANALYSIS_CHUNK_SIZE=8000
-ANALYSIS_MAX_OUTPUT_TOKENS=8192
 ```
 
-Its thinking cannot be switched off and uses part of the output limit, which is therefore higher. This follows Google's documentation but has not been tested with CivicLens. If the free limit interrupts an analysis, run it again later: it continues where it stopped.
+If the free limit interrupts an analysis, run it again later: it continues where it stopped.
 
 ## Other services
 
-Set `OPENAI_BASE_URL`, `OPENAI_API_KEY` and `OPENAI_MODEL` for any other compatible service. Document text is sent there. The privacy policy, the FAQ and the Ask page name OpenAI, so change them if other people use your server.
+Set `OPENAI_BASE_URL`, `OPENAI_API_KEY` and `OPENAI_MODEL` for any other compatible service. Document text is sent there. The privacy policy, the terms and the FAQ name Google Gemini, so change them if other people use your server.
