@@ -102,7 +102,7 @@ class FakeProvider(AnalysisProvider):
 
 
 def test_prompt_version_constant():
-    assert PROMPT_VERSION == "document-analysis-v2"
+    assert PROMPT_VERSION == "document-analysis-v3"
 
 
 def test_empty_document_rejected():
@@ -410,4 +410,6 @@ def test_summary_prompt_includes_only_validated_json_not_full_document():
     # Full raw document should not be dumped into the summary call.
     assert "padding padding padding" not in summary_prompt
     payload = json.loads(summary_prompt)
-    assert "key_findings" in payload
+    assert payload["key_findings"] == [
+        {"title": "Alpha", "description": "Evidence present."}
+    ]  # facts without their quotations

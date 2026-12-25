@@ -32,6 +32,12 @@ os.environ["CORS_ORIGINS"] = "http://localhost:3000"
 os.environ["LOG_LEVEL"] = "WARNING"
 os.environ["MAX_UPLOAD_BYTES"] = str(10 * 1024 * 1024)
 
+# Never read the developer's own .env: it may hold a real key and database.
+os.environ["PYTHON_DOTENV_DISABLED"] = "1"  # the ETL modules call load_dotenv()
+from app.core.config import Settings  # noqa: E402
+
+Settings.model_config["env_file"] = None
+
 from main import app as fastapi_app  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.database import Base, get_db  # noqa: E402

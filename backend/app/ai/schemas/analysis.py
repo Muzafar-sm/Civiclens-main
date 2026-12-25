@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -96,3 +98,18 @@ class AnalysisResult(BaseModel):
                 raise ValueError("topics must not contain empty strings")
             topics.append(text)
         return topics
+
+
+@lru_cache
+def limited_analysis(max_items: int) -> type[AnalysisResult]:
+    """``AnalysisResult`` whose JSON schema caps each list. 0 means no cap."""
+    if not max_items:
+        return AnalysisResult
+
+    class LimitedAnalysisResult(AnalysisResult):
+        key_findings: list[KeyFinding] = Field(max_length=max_items)
+        entities: list[EntityMention] = Field(max_length=max_items)
+        important_dates_and_figures: list[DateOrFigure] = Field(max_length=max_items)
+        topics: list[str] = Field(max_length=max_items)
+
+    return LimitedAnalysisResult

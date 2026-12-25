@@ -189,6 +189,41 @@ def test_hindi_question(alice, worker):  # noqa: F811
     assert body["answer"]["statements"][0]["citations"][0]["document_id"] == doc
 
 
+def test_question_about_one_document_uses_only_that_document(alice, worker):  # noqa: F811
+    roads = upload(alice, ROADS)
+    upload(alice, "Another circular: progress reports are due on 1 June 2031.")
+    body = {"question": "When are the progress reports due?", "document_id": roads}
+    question_id = alice.post("/api/questions", json=body).json()["id"]
+    general = ask(alice)
+    provider = Fake()
+    worker(provider)
+    assert "2031" not in provider.requests[0].text
+    assert get(alice, question_id)["document_id"] == roads
+    listed = alice.get(f"/api/questions?document_id={roads}").json()
+    assert [q["id"] for q in listed] == [question_id]
+    assert [q["id"] for q in alice.get("/api/questions").json()] == [general, question_id]
+
+
+def test_question_without_search_words_reads_the_opening(alice, worker):  # noqa: F811
+    doc = upload(alice, ROADS)
+    body = {"question": "What is this about?", "document_id": doc}
+    alice.post("/api/questions", json=body)
+    provider = Fake()
+    worker(provider)
+    assert json.loads(provider.requests[0].text)["passages"][0]["text"].startswith("DEPARTMENT")
+
+
+def test_question_about_a_foreign_or_deleted_document(alice, bob):  # noqa: F811
+    doc = upload(alice, ROADS)
+    body = {"question": "When is it due?", "document_id": doc}
+    assert bob.post("/api/questions", json=body).status_code == 404
+    assert bob.get(f"/api/questions?document_id={doc}").json() == []
+    question_id = alice.post("/api/questions", json=body).json()["id"]
+    assert alice.delete(f"/api/documents/{doc}").status_code == 204
+    assert alice.get(f"/api/questions/{question_id}").status_code == 404
+    assert alice.post("/api/questions", json=body).status_code == 404
+
+
 # --- isolation and hostile documents --------------------------------------------
 
 

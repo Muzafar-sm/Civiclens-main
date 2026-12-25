@@ -21,6 +21,7 @@ x-backend-env: &backend-env
   SESSION_COOKIE_SECURE: "true"
   SESSION_COOKIE_NAME: __Host-civiclens_session
   # The API estimates cost before queueing, so it needs the worker's model settings.
+  OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
   OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6-luna}
   OPENAI_REASONING_EFFORT: ${OPENAI_REASONING_EFFORT-none}
   OPENAI_INPUT_PRICE: ${OPENAI_INPUT_PRICE:-}

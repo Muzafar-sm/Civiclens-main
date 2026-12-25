@@ -25,6 +25,7 @@ class Question(Base):
             name="ck_questions_status",
         ),
         Index("ix_questions_owner", "owner_id", "id"),
+        Index("ix_questions_document", "document_id"),
         Index("ix_questions_active", "id", postgresql_where=_ACTIVE, sqlite_where=_ACTIVE),
     )
 
@@ -45,6 +46,12 @@ class Question(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     lease_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    # NULL: all of the owner's documents.
+    document_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("documents.id", ondelete="CASCADE", name="fk_questions_document"),
+        nullable=True,
+    )
 
 
 class QuestionSource(Base):

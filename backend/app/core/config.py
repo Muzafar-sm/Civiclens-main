@@ -28,6 +28,7 @@ _DEFAULT_OPENAI_MODEL = "gpt-6-luna"
 # USD per million (input, output) tokens, read from OpenAI's price list on
 # 2026-12-24. Used only to estimate cost before an analysis starts.
 _MODEL_PRICES = {"gpt-6-luna": (0.10, 0.50), "gpt-4o-mini": (0.15, 0.60)}
+_DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 _DEFAULT_OPENAI_TIMEOUT = 60.0
 # Hard wall-clock limit for one provider call (no SDK retries). See Stage 4.
 _DEFAULT_OPENAI_CALL_DEADLINE = 120.0
@@ -106,14 +107,23 @@ class Settings(BaseSettings):
     # Optional. Required only when OpenAIAnalysisProvider is used.
     openai_api_key: str | None = None
     openai_model: str = _DEFAULT_OPENAI_MODEL
+    # Any service with an OpenAI-compatible API, such as Ollama on this computer.
+    # Document text is sent to this address.
+    openai_base_url: str = _DEFAULT_OPENAI_BASE_URL
     # "none" keeps the output budget for the answer. Set it empty for a model that
     # does not accept the parameter, such as gpt-4o-mini.
+    # Context size of the model. 0: unknown. Some local services cut longer input
+    # without an error, so set it for them and such a request is refused instead.
+    openai_context_tokens: int = 0
     openai_reasoning_effort: Literal["", "none", "minimal", "low", "medium", "high"] = "none"
     openai_timeout: float = _DEFAULT_OPENAI_TIMEOUT
     # Total wall-clock deadline per provider call, enforced by closing the client.
     openai_call_deadline_seconds: float = _DEFAULT_OPENAI_CALL_DEADLINE
     # Processing lease renewed before each provider call (database clock).
     analysis_lease_seconds: int = _DEFAULT_ANALYSIS_LEASE_SECONDS
+    # At most this many findings, entities and figures per part. 0: no limit. A slow
+    # model spends most of its time writing.
+    analysis_max_items_per_chunk: int = 0
     # Runs of one job, counting a restart after a crashed worker.
     analysis_max_attempts: int = 2
     # One run of one analysis. Finished parts are kept when it is reached.
@@ -127,6 +137,8 @@ class Settings(BaseSettings):
     analysis_daily_limit_per_user: int = 50
     # Questions one user may ask in 24 hours. Each makes at most one provider call.
     questions_daily_limit_per_user: int = 100
+    # Passages sent with a question.
+    question_max_passages: int = 8
     # Document analysis engine (Phase 1D.2). Used by app.ai.services.
     analysis_chunk_size: int = _DEFAULT_ANALYSIS_CHUNK_SIZE
     analysis_chunk_overlap: int = _DEFAULT_ANALYSIS_CHUNK_OVERLAP
@@ -264,11 +276,19 @@ class Settings(BaseSettings):
         "analysis_max_attempts",
         "analysis_daily_limit_per_user",
         "questions_daily_limit_per_user",
+        "question_max_passages",
     )
     @classmethod
     def analysis_positive_limits(cls, value: int) -> int:
         if value <= 0:
             raise ValueError("analysis limits must be greater than 0")
+        return value
+
+    @field_validator("openai_context_tokens", "analysis_max_items_per_chunk")
+    @classmethod
+    def zero_means_no_limit(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("OPENAI_CONTEXT_TOKENS and ANALYSIS_MAX_ITEMS_PER_CHUNK must be >= 0")
         return value
 
     @field_validator("analysis_chars_per_token")
@@ -334,6 +354,15 @@ class Settings(BaseSettings):
                 f"need >= {required:g})"
             )
         return self
+
+    @field_validator("openai_base_url")
+    @classmethod
+    def base_url_is_http(cls, value: str) -> str:
+        text = value.strip() or _DEFAULT_OPENAI_BASE_URL
+        parts = urlsplit(text)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("OPENAI_BASE_URL must start with http:// or https://")
+        return text
 
     @field_validator("openai_input_price", "openai_output_price", mode="before")
     @classmethod

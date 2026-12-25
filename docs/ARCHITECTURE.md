@@ -125,7 +125,7 @@ Another user's document or question always looks like a missing one (404).
 - Search returns at most 50 passages and has no paging. The page shows the best 10. The API does not report where a word matched, so the page highlights only words exactly as typed. A passage reports the heading it begins under, which may not be the heading above the match.
 - No semantic search: search and questions match words, not meaning. See the [design](PHASE_1E_DESIGN.md).
 - Reports longer than about 150 full pages are refused.
-- `gpt-6-luna` has only been tested against a local stand-in, never through a real call.
+- `gpt-6-luna` has only been tested against a local stand-in, never through a real call. A small local model has completed real questions and analyses; see [LOCAL_AI.md](LOCAL_AI.md).
 - Jobs run in order, so a few very long reports can keep every worker busy.
 - No OCR: scanned PDFs are stored but cannot be analysed.
 - An upload holds a database connection while its text is extracted. Many slow PDFs at once can delay other requests.

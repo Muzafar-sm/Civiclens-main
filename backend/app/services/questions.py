@@ -26,14 +26,17 @@ from app.auth.audit import record_event
 from app.core.config import get_settings
 from app.models import Question, QuestionSource
 from app.models.types import db_now, db_now_plus, utcnow
-from app.services.access import require_owner_id
+from app.services.access import get_owned_document, require_owner_id
 from app.services.document_analysis import safe_error_message
 from app.services.limits import enforce_daily_limit
-from app.services.search import Passage, passages_for_question
+from app.services.search import (
+    Passage,
+    SearchDocumentNotFoundError,
+    passages_for_question,
+)
 
 logger = logging.getLogger(__name__)
 
-PASSAGES_PER_QUESTION = 8
 RECENT_QUESTIONS = 20
 
 
@@ -41,7 +44,15 @@ class QuestionNotFoundError(Exception):
     """Missing, or another user's."""
 
 
-def ask_question(session: Session, text: str, *, owner_id: int) -> Question:
+def _check_document(session: Session, document_id: int | None, owner_id: int) -> None:
+    if document_id is not None and get_owned_document(session, document_id, owner_id) is None:
+        raise SearchDocumentNotFoundError(document_id)
+
+
+def ask_question(
+    session: Session, text: str, *, owner_id: int, document_id: int | None = None
+) -> Question:
+    _check_document(session, document_id, owner_id)
     enforce_daily_limit(
         session,
         require_owner_id(owner_id),
@@ -49,9 +60,19 @@ def ask_question(session: Session, text: str, *, owner_id: int) -> Question:
         limit=get_settings().questions_daily_limit_per_user,
         noun="questions",
     )
-    question = Question(owner_id=owner_id, text=text, status="queued", created_at=utcnow())
+    question = Question(
+        owner_id=owner_id,
+        document_id=document_id,
+        text=text,
+        status="queued",
+        created_at=utcnow(),
+    )
     session.add(question)
-    session.flush()
+    try:
+        session.flush()
+    except IntegrityError as exc:  # the document was deleted just now
+        session.rollback()
+        raise SearchDocumentNotFoundError(document_id) from exc
     record_event(
         session,
         actor=f"user:{owner_id}",
@@ -75,15 +96,14 @@ def get_question(session: Session, question_id: int, *, owner_id: int) -> Questi
     return question
 
 
-def list_questions(session: Session, *, owner_id: int) -> list[Question]:
-    return list(
-        session.execute(
-            select(Question)
-            .where(Question.owner_id == require_owner_id(owner_id))
-            .order_by(Question.id.desc())
-            .limit(RECENT_QUESTIONS)
-        ).scalars()
-    )
+def list_questions(
+    session: Session, *, owner_id: int, document_id: int | None = None
+) -> list[Question]:
+    query = select(Question).where(Question.owner_id == require_owner_id(owner_id))
+    if document_id is not None:
+        query = query.where(Question.document_id == document_id)
+    query = query.order_by(Question.id.desc()).limit(RECENT_QUESTIONS)
+    return list(session.execute(query).scalars())
 
 
 def delete_question(session: Session, question_id: int, *, owner_id: int) -> None:
@@ -125,6 +145,7 @@ def answer_next(session: Session, provider: AnalysisProvider) -> bool:
         session.rollback()
         return False
     question_id, owner_id, text = question.id, question.owner_id, question.text
+    document_id = question.document_id
     question.status = "processing"
     question.lease_expires_at = db_now_plus(get_settings().analysis_lease_seconds)
     session.commit()
@@ -132,7 +153,11 @@ def answer_next(session: Session, provider: AnalysisProvider) -> bool:
     sources: set[int] = set()
     try:
         passages = passages_for_question(
-            session, text, owner_id=owner_id, limit=PASSAGES_PER_QUESTION
+            session,
+            text,
+            owner_id=owner_id,
+            document_id=document_id,
+            limit=get_settings().question_max_passages,
         )
         session.commit()  # hold no transaction open during the provider call
         answer = _answer(text, passages, provider) if passages else None

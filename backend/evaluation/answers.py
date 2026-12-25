@@ -59,7 +59,8 @@ def evaluate(
     session, dataset: dict, documents: dict[str, str],
     make_provider: Callable[[], AnalysisProvider] | None,
 ) -> dict:
-    from app.services.questions import PASSAGES_PER_QUESTION, answer_next, ask_question
+    from app.core.config import get_settings
+    from app.services.questions import answer_next, ask_question
     from app.services.search import passages_for_question
 
     owner, names = load(session, documents)
@@ -68,7 +69,7 @@ def evaluate(
     refused = unanswerable = 0
     for case in dataset["cases"]:
         passages = passages_for_question(
-            session, case["question"], owner_id=owner, limit=PASSAGES_PER_QUESTION
+            session, case["question"], owner_id=owner, limit=get_settings().question_max_passages
         )
         sources = {names[p.document_id] for p in passages}
         wanted += len(case["sources"])

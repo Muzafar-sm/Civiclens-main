@@ -27,7 +27,7 @@ sys.path.insert(0, str(BACKEND))
 
 from pg_cluster import pg_bin_argument, temporary_cluster  # noqa: E402
 
-PREVIOUS = "add_document_chunks"  # head before questions
+PREVIOUS = "add_questions"  # head before questions about one document
 INDEXES = {
     "documents": {
         "documents_pkey", "idx_documents_content_hash", "idx_documents_ingested_at",
@@ -38,7 +38,9 @@ INDEXES = {
         "document_chunks_pkey", "ix_document_chunks_owner", "ix_document_chunks_tsv",
         "uq_document_chunks_ordinal",
     },
-    "questions": {"questions_pkey", "ix_questions_active", "ix_questions_owner"},
+    "questions": {
+        "questions_pkey", "ix_questions_active", "ix_questions_document", "ix_questions_owner",
+    },
     "question_sources": {"question_sources_pkey", "ix_question_sources_document"},
     "insights": {
         "insights_pkey", "idx_insights_document_id", "idx_insights_document_id_generated_at",

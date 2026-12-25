@@ -291,13 +291,16 @@ export async function searchDocuments(
 }
 
 /** Stores the question and returns at once. Poll getQuestion for the answer. */
-export async function askQuestion(question: string): Promise<Question> {
+export async function askQuestion(
+  question: string,
+  documentId?: number
+): Promise<Question> {
   return requestJson<Question>(
     "/api/questions",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, document_id: documentId }),
     },
     "Failed to ask the question"
   );
@@ -311,9 +314,11 @@ export async function getQuestion(id: number): Promise<Question> {
   );
 }
 
-export async function listQuestions(): Promise<Question[]> {
+export async function listQuestions(documentId?: number): Promise<Question[]> {
   return requestJson<Question[]>(
-    "/api/questions",
+    documentId === undefined
+      ? "/api/questions"
+      : `/api/questions?document_id=${documentId}`,
     { method: "GET" },
     "Failed to load questions"
   );
