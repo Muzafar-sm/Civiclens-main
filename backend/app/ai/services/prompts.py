@@ -10,7 +10,7 @@ import json
 from app.ai.providers.base import AnalysisRequest
 from app.ai.schemas.analysis import AnalysisResult
 
-PROMPT_VERSION = "document-analysis-v2"
+PROMPT_VERSION = "document-analysis-v3"
 
 # Chunk-level responses must not invent a document-wide executive summary.
 CHUNK_SUMMARY_PLACEHOLDER = "CHUNK_EXTRACTION_ONLY"
@@ -34,11 +34,22 @@ _RULES = (
 )
 
 
+def _brevity(max_items: int) -> str:
+    if not max_items:
+        return ""
+    return (
+        f"Return at most {max_items} key findings, {max_items} entities and {max_items} dates "
+        "or figures: the most important ones only. Quote one sentence at most, keep each "
+        "description under 20 words, and set entity descriptions to null.\n"
+    )
+
+
 def build_chunk_analysis_prompt(
     *,
     chunk_text: str,
     chunk_index: int,
     chunk_count: int,
+    max_items: int = 0,
 ) -> AnalysisRequest:
     """Extract structured facts from one document excerpt."""
     return AnalysisRequest(
@@ -47,19 +58,21 @@ def build_chunk_analysis_prompt(
             f"This is chunk {chunk_index + 1} of {chunk_count}. "
             "Do not assume the excerpt represents the entire document, and do not "
             "treat missing context as negative evidence.\n"
-            f"{_RULES}"
+            f"{_RULES}{_brevity(max_items)}"
             f"Set executive_summary exactly to: {CHUNK_SUMMARY_PLACEHOLDER}\n"
         ),
         text=chunk_text,
     )
 
 
-def build_full_document_analysis_prompt(*, document_text: str) -> AnalysisRequest:
+def build_full_document_analysis_prompt(
+    *, document_text: str, max_items: int = 0
+) -> AnalysisRequest:
     """Analyse a document that fits in one provider call."""
     return AnalysisRequest(
         instructions=(
             "You are analysing a complete civic or government document.\n"
-            f"{_RULES}"
+            f"{_RULES}{_brevity(max_items)}"
             "Write a concise executive_summary covering the whole document.\n"
         ),
         text=document_text,
@@ -77,10 +90,15 @@ def build_summary_consolidation_prompt(
     Orchestration keeps the validated findings; only the summary is used.
     """
     payload = {
-        "key_findings": [item.model_dump() for item in validated.key_findings],
-        "entities": [item.model_dump() for item in validated.entities],
+        # Quotations were checked already and would only make the request longer.
+        "key_findings": [
+            {"title": item.title, "description": item.description}
+            for item in validated.key_findings
+        ],
+        "entities": [item.name for item in validated.entities],
         "important_dates_and_figures": [
-            item.model_dump() for item in validated.important_dates_and_figures
+            {"label": item.label, "value": item.value}
+            for item in validated.important_dates_and_figures
         ],
         "topics": list(validated.topics),
     }

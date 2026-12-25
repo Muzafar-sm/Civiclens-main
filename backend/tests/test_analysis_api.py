@@ -143,7 +143,7 @@ def test_analyze_ready_document_persists_completed_insight(client, ready_documen
     assert body["analysis_status"] == "completed"
     assert body["provider"] == "fake"
     assert body["model_name"] == "fake-model"
-    assert body["prompt_version"] == "document-analysis-v2"
+    assert body["prompt_version"] == "document-analysis-v3"
     assert body["summary"] == "Council approved the library hours extension."
     assert body["result_json"]["executive_summary"] == body["summary"]
     assert body["result_json"]["key_findings"]

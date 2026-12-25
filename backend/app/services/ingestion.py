@@ -12,7 +12,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
@@ -261,14 +261,17 @@ def delete_document(
             .where(Insight.document_id == document_id)
             .execution_options(synchronize_session=False)
         ).rowcount
-        # An answer that quotes the document contains its text.
+        # An answer about the document, or quoting it, contains its text.
         answers = session.execute(
             delete(Question)
             .where(
-                Question.id.in_(
-                    select(QuestionSource.question_id).where(
-                        QuestionSource.document_id == document_id
-                    )
+                or_(
+                    Question.document_id == document_id,
+                    Question.id.in_(
+                        select(QuestionSource.question_id).where(
+                            QuestionSource.document_id == document_id
+                        )
+                    ),
                 )
             )
             .execution_options(synchronize_session=False)

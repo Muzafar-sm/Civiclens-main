@@ -34,7 +34,7 @@ from app.ai.providers.base import (
     ProviderTimeoutError,
     ProviderTransientError,
 )
-from app.ai.schemas.analysis import AnalysisResult
+from app.ai.schemas.analysis import AnalysisResult, limited_analysis
 from app.ai.schemas.answer import DraftAnswer
 from app.core.config import Settings, get_settings
 
@@ -78,13 +78,15 @@ class OpenAIAnalysisProvider(AnalysisProvider):
             ) from exc
         self._client = OpenAI(
             api_key=api_key,
+            base_url=self._settings.openai_base_url,
             timeout=self._settings.openai_timeout,
             max_retries=0,
         )
         return self._client
 
     def analyze(self, request: AnalysisRequest) -> AnalysisResult:
-        return self._complete(request, AnalysisResult)
+        schema = limited_analysis(self._settings.analysis_max_items_per_chunk)
+        return self._complete(request, schema)
 
     def answer(self, request: AnalysisRequest) -> DraftAnswer:
         return self._complete(request, DraftAnswer)
@@ -93,6 +95,7 @@ class OpenAIAnalysisProvider(AnalysisProvider):
         text = (request.text or "").strip()
         if not text:
             raise ProviderInvalidResponseError("Analysis input text is empty.")
+        self._check_context(request)
 
         client = self._get_client()
         deadline_hit = threading.Event()
@@ -131,7 +134,7 @@ class OpenAIAnalysisProvider(AnalysisProvider):
             if deadline_hit.is_set():
                 self._client = None  # closed; the next call builds a new one
                 raise ProviderTimeoutError(
-                    "OpenAI request exceeded its total deadline."
+                    "The AI service exceeded its total deadline."
                 ) from exc
             self._translate_exception(exc)
         finally:
@@ -139,7 +142,7 @@ class OpenAIAnalysisProvider(AnalysisProvider):
         if deadline_hit.is_set():
             # Fired as the call returned: discard rather than race the deadline.
             self._client = None
-            raise ProviderTimeoutError("OpenAI request exceeded its total deadline.")
+            raise ProviderTimeoutError("The AI service exceeded its total deadline.")
 
         assert completion is not None
         self._count_usage(completion)
@@ -175,6 +178,21 @@ class OpenAIAnalysisProvider(AnalysisProvider):
             raise ProviderInvalidResponseError(
                 "OpenAI response failed schema validation."
             ) from exc
+
+    def _check_context(self, request: AnalysisRequest) -> None:
+        context = self._settings.openai_context_tokens
+        if not context:
+            return
+        sent = request.instructions + request.text
+        # On the high side: about 3 letters per token in English, 1 in other scripts.
+        ascii_count = sum(char.isascii() for char in sent)
+        needed = ascii_count // 3 + len(sent) - ascii_count
+        room = context - self._settings.analysis_max_output_tokens
+        if needed > room:
+            raise ProviderRequestError(
+                f"The text needs about {needed} tokens, but this AI model has room for "
+                f"{room}. Use a smaller document or a model with a larger context."
+            )
 
     def _count_usage(self, completion: Any) -> int:
         """Add the call's tokens, even if its answer is rejected. Returns reasoning tokens."""
@@ -223,7 +241,7 @@ class OpenAIAnalysisProvider(AnalysisProvider):
         if isinstance(exc, AuthenticationError):
             raise ProviderAuthenticationError("OpenAI authentication failed.") from exc
         if isinstance(exc, APITimeoutError):
-            raise ProviderTimeoutError("OpenAI request timed out.") from exc
+            raise ProviderTimeoutError("The AI service took too long to answer.") from exc
         if isinstance(exc, APIConnectionError):
             raise ProviderRequestError("OpenAI connection failed.") from exc
         if isinstance(exc, APIStatusError):

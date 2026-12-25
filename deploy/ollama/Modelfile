@@ -1,0 +1,6 @@
+# ollama create civiclens -f deploy/ollama/Modelfile
+# Apache 2.0 licence, 2.5 GB. Ollama cuts longer input without an error, so the
+# context must hold the instructions, the passages and the answer.
+FROM qwen3:4b
+PARAMETER num_ctx 6144
+PARAMETER temperature 0

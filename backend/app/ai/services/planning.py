@@ -28,11 +28,19 @@ class AnalysisPlan:
     max_cost_usd: float
 
 
-def chunk_request(chunks: list[TextChunk], index: int) -> AnalysisRequest:
+def chunk_request(
+    chunks: list[TextChunk], index: int, settings: Settings
+) -> AnalysisRequest:
+    max_items = settings.analysis_max_items_per_chunk
     if len(chunks) == 1:
-        return build_full_document_analysis_prompt(document_text=chunks[0].text)
+        return build_full_document_analysis_prompt(
+            document_text=chunks[0].text, max_items=max_items
+        )
     return build_chunk_analysis_prompt(
-        chunk_text=chunks[index].text, chunk_index=index, chunk_count=len(chunks)
+        chunk_text=chunks[index].text,
+        chunk_index=index,
+        chunk_count=len(chunks),
+        max_items=max_items,
     )
 
 
@@ -77,7 +85,7 @@ def plan_analysis(text: str | None, settings: Settings) -> AnalysisPlan:
             f"Analysis would require {calls} provider calls but "
             f"ANALYSIS_MAX_PROVIDER_CALLS is {settings.analysis_max_provider_calls}."
         )
-    cost = _max_cost([chunk_request(chunks, i) for i in range(len(chunks))], settings)
+    cost = _max_cost([chunk_request(chunks, i, settings) for i in range(len(chunks))], settings)
     if cost > settings.analysis_max_cost_usd:
         raise AnalysisLimitExceededError(
             f"Analysis could cost up to ${cost:.2f} but ANALYSIS_MAX_COST_USD is "

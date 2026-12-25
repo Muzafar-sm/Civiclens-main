@@ -4,7 +4,7 @@ CivicLens analyses government documents. Upload a policy, report or notification
 
 https://github.com/user-attachments/assets/960659a9-1b26-4db6-83b5-ae9b03a8320c
 
-**Status:** not yet in production. Search and question answering work, but no real AI model has been measured yet.
+**Status:** not yet in production. Search and question answering work, but no AI model has been measured on the evaluation set yet.
 
 ## Run it locally
 
@@ -23,6 +23,7 @@ Open http://localhost:3000 and sign in. To run analyses, put `OPENAI_API_KEY=...
 - [Deployment](docs/DEPLOYMENT.md)
 - [Operations: monitoring, accounts, backups, incidents](docs/OPERATIONS.md)
 - [Measuring analysis quality](docs/EVALUATION.md)
+- [Free AI on your own computer](docs/LOCAL_AI.md)
 - [Testing](TESTING.md)
 
 ## Layout

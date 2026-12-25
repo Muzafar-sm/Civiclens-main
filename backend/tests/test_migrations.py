@@ -45,7 +45,9 @@ def test_revision_chain_ends_at_users_sessions_ownership():
     queue = script.get_revision("add_insight_job_queue")
     chunks = script.get_revision("add_document_chunks")
     questions = script.get_revision("add_questions")
-    assert script.get_current_head() == "add_questions"
+    about = script.get_revision("add_question_document")
+    assert script.get_current_head() == "add_question_document"
+    assert about.down_revision == "add_questions"
     assert questions.down_revision == "add_document_chunks"
     assert chunks.down_revision == "add_insight_job_queue"
     assert queue.down_revision == "add_insight_processing_lease"
@@ -135,7 +137,7 @@ def test_offline_upgrade_sql_includes_baseline_ingestion_and_insight_analysis():
     assert "ON DELETE" not in before_ownership
     # Sessions and questions go with their user, search passages and answer sources
     # with their document, and sources with their question.
-    assert normalized.count("ON DELETE CASCADE") == 5
+    assert normalized.count("ON DELETE CASCADE") == 6
     assert "REFERENCES users (id) ON DELETE CASCADE" in normalized
     assert "REFERENCES documents (id, owner_id) ON DELETE CASCADE ON UPDATE CASCADE" in normalized
     assert normalized.count("ON DELETE RESTRICT") == 1

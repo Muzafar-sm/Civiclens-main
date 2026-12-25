@@ -197,7 +197,7 @@ describe("ask page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Delete question: Question 2?" }));
     await waitFor(() => expect(nav.url).toBe("/ask"));
     await waitFor(() => expect(screen.queryByText("Question 2?")).toBeNull());
-    expect(screen.getByRole("link", { name: "Question 1?" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Question 1?" })).toBeTruthy();
   });
 
   it("returns to the same question after the session has ended", async () => {

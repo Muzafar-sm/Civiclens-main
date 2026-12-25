@@ -160,7 +160,7 @@ class DocumentAnalysisService:
             raise AnalysisError("Analysis provider failed unexpectedly.") from exc
 
     def _analyze_single_chunk(self, plan: AnalysisPlan) -> AnalysisResult:
-        raw = self._call_provider(chunk_request(plan.chunks, 0))
+        raw = self._call_provider(chunk_request(plan.chunks, 0, self._settings))
         result = validate_analysis_evidence(plan.prepared.text, raw).result
         self._validate_summary(plan.prepared.text, result)
         return result
@@ -168,7 +168,7 @@ class DocumentAnalysisService:
     def _analyze_multi_chunk(self, plan: AnalysisPlan) -> AnalysisResult:
         prepared = plan.prepared
         for index in range(len(self._chunk_results), len(plan.chunks)):
-            raw = self._call_provider(chunk_request(plan.chunks, index))
+            raw = self._call_provider(chunk_request(plan.chunks, index, self._settings))
             self._chunk_results.append(validate_analysis_evidence(prepared.text, raw).result)
 
         consolidated = consolidate_chunk_results(self._chunk_results)

@@ -6,13 +6,14 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_user, require_csrf_user
 from app.database import get_db
 from app.models import User
 from app.services.limits import DailyLimitError
+from app.services.search import SearchDocumentNotFoundError
 from app.services.questions import (
     QuestionNotFoundError,
     ask_question,
@@ -22,6 +23,9 @@ from app.services.questions import (
 )
 
 router = APIRouter()
+
+
+DocumentId = Annotated[int, Field(gt=0, le=2**31 - 1)]
 
 
 class QuestionRequest(BaseModel):
@@ -34,12 +38,14 @@ class QuestionRequest(BaseModel):
             strip_whitespace=True, min_length=3, max_length=500, pattern=r"^[^\x00]*$"
         ),
     ]
+    document_id: DocumentId | None = None
 
 
 class QuestionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    document_id: int | None
     text: str
     status: Literal["queued", "processing", "answered", "insufficient", "failed"]
     answer: dict[str, Any] | None
@@ -61,7 +67,11 @@ def ask_endpoint(
 ):
     """Store the question. Poll it until its status is final."""
     try:
-        return ask_question(db, body.question, owner_id=user.id)
+        return ask_question(
+            db, body.question, owner_id=user.id, document_id=body.document_id
+        )
+    except SearchDocumentNotFoundError:
+        raise HTTPException(status_code=404, detail="Document not found") from None
     except DailyLimitError as exc:
         raise HTTPException(
             status_code=429, detail={"code": "question_quota_exceeded", "message": str(exc)}
@@ -69,9 +79,13 @@ def ask_endpoint(
 
 
 @router.get("", response_model=list[QuestionResponse])
-def list_endpoint(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """The most recent questions, newest first."""
-    return list_questions(db, owner_id=user.id)
+def list_endpoint(
+    document_id: DocumentId | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """The most recent questions, newest first, optionally about one document."""
+    return list_questions(db, owner_id=user.id, document_id=document_id)
 
 
 @router.get("/{question_id}", response_model=QuestionResponse)

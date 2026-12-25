@@ -157,3 +157,43 @@ def test_a_model_without_a_known_price_must_be_given_one():
         openai_model="some-new-model", openai_input_price=1, openai_output_price=2
     )
     assert settings.openai_output_price == 2
+
+
+def test_address_comes_from_the_settings(server, monkeypatch):
+    monkeypatch.delenv("OPENAI_BASE_URL")
+    provider, result = call(
+        openai_base_url=f"http://127.0.0.1:{server.server_port}/v1",
+        openai_model="local-model", openai_input_price=0, openai_output_price=0,
+    )
+    assert result.key_findings and server.request["model"] == "local-model"
+
+
+def test_empty_address_means_openai_and_others_are_checked(monkeypatch):
+    monkeypatch.setenv("OPENAI_BASE_URL", "")
+    provider = OpenAIAnalysisProvider(make_settings(openai_api_key=KEY))
+    assert str(provider._get_client().base_url) == "https://api.openai.com/v1/"
+    with pytest.raises(ValueError, match="OPENAI_BASE_URL"):
+        make_settings(openai_base_url="localhost:11434")
+
+
+def test_list_limit_is_part_of_the_schema(server):
+    _, result = call(analysis_max_items_per_chunk=4)
+    assert result.key_findings
+    schema = server.request["response_format"]["json_schema"]["schema"]["properties"]
+    assert {name: schema[name]["maxItems"] for name in schema if name != "executive_summary"} == {
+        "key_findings": 4, "entities": 4, "important_dates_and_figures": 4, "topics": 4,
+    }
+
+
+@pytest.mark.parametrize(("text", "fits"), [("a" * 2500, True), ("a" * 4000, False),
+                                            ("\u0915" * 1200, False)])
+def test_input_that_would_be_cut_is_refused_before_sending(server, text, fits):
+    provider = OpenAIAnalysisProvider(make_settings(
+        openai_api_key=KEY, openai_context_tokens=2000, analysis_max_output_tokens=1000,
+    ))
+    if fits:
+        assert provider.analyze(AnalysisRequest(text=text)).key_findings
+    else:
+        with pytest.raises(ProviderRequestError, match="has room for 1000"):
+            provider.analyze(AnalysisRequest(text=text))
+        assert server.request == {}

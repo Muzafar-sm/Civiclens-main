@@ -302,7 +302,8 @@ def _checkpoint_key(input_hash: str, model_name: str) -> str:
     settings = get_settings()
     return sha256_text(
         f"{input_hash}|{PROMPT_VERSION}|{model_name}|{settings.openai_reasoning_effort}|"
-        f"{settings.analysis_chunk_size}|{settings.analysis_chunk_overlap}"
+        f"{settings.analysis_chunk_size}|{settings.analysis_chunk_overlap}|"
+        f"{settings.analysis_max_items_per_chunk}"
     )
 
 

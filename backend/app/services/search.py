@@ -50,6 +50,18 @@ _SEARCH = text(
     """
 )
 
+_OPENING = text(
+    """
+    SELECT c.id, c.document_id, d.filename, c.page, c.heading, c.char_start, c.char_end,
+           c.body, 0.0 AS score
+    FROM document_chunks AS c
+    JOIN documents AS d ON d.id = c.document_id AND d.owner_id = c.owner_id
+    WHERE c.owner_id = :owner_id AND c.document_id = :document_id
+    ORDER BY c.ordinal
+    LIMIT :limit
+    """
+)
+
 
 class SearchDocumentNotFoundError(Exception):
     """The document to search in is missing or not the caller's."""
@@ -117,20 +129,32 @@ def _any_term(parsed: tuple[str, str]) -> tuple[str, str] | None:
 
 
 def passages_for_question(
-    session: Session, question: str, *, owner_id: int, limit: int
+    session: Session,
+    question: str,
+    *,
+    owner_id: int,
+    limit: int,
+    document_id: int | None = None,
 ) -> list[Passage]:
-    """Passages with all terms of the question first, then passages with some."""
+    """Passages with all terms of the question first, then passages with some.
+
+    For one document, its opening fills what is left: "What is this about?" has
+    no word to search for.
+    """
     owner_id = require_owner_id(owner_id)
+    found: dict[int, Passage] = {}
     parsed = _parse(session, question)
-    if not any(parsed):
-        return []
-    passages = _run(session, parsed, owner_id, None, limit)
-    loose = _any_term(parsed)
-    if loose and len(passages) < limit:
-        seen = {passage.chunk_id for passage in passages}
-        more = _run(session, loose, owner_id, None, limit)
-        passages += [passage for passage in more if passage.chunk_id not in seen]
-    return passages[:limit]
+    if any(parsed):
+        for query in filter(None, (parsed, _any_term(parsed))):
+            if len(found) < limit:
+                for passage in _run(session, query, owner_id, document_id, limit):
+                    found.setdefault(passage.chunk_id, passage)
+    if document_id is not None and len(found) < limit:
+        for row in session.execute(
+            _OPENING, {"owner_id": owner_id, "document_id": document_id, "limit": limit}
+        ):
+            found.setdefault(row.id, Passage(*row))
+    return list(found.values())[:limit]
 
 
 def search_passages(
