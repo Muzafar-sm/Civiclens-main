@@ -34,8 +34,8 @@ While a problem lasts, `check.sh` sends mail on every run. It cannot report that
 | Jobs stay queued | `civic ps` and `civic logs worker`. Restart with `civic restart worker`; jobs are safe. |
 | Job stuck in processing | A worker recovers it when its lease expires (5 minutes). By hand: `civic-cli analyses recover-stale --dry-run`, then without the flag. |
 | Questions stay queued | `civic logs answerer`, then `civic restart answerer`. |
-| Every analysis fails | Read the error on the analysis. 401 is the API key, 429 with "insufficient_quota" in OpenAI's console is billing. |
-| OpenAI is down | `civic stop worker`. Requests keep queueing. Start it again when the service returns. |
+| Every analysis fails | Read the error on the analysis. 400, 401 or 403 is usually the API key. 429 is a Gemini rate or quota limit: check the project in [AI Studio](https://aistudio.google.com). |
+| Gemini is down | `civic stop worker`. Requests keep queueing. Start it again when the service returns. |
 | Uploads fail with 500 | Check disk space, then `/health/ready` through `civic ps`. |
 | Search misses a document | `civic-cli documents index` adds missing documents. `documents index --all` rebuilds everything. Both are safe to repeat. |
 | Database is down | The API answers 500 and workers retry every 10 seconds. Both recover on their own. |

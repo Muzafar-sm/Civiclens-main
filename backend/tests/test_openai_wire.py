@@ -80,9 +80,9 @@ def test_default_model_request_and_valid_answer(server):
     provider, result = call()
     assert result.key_findings
     sent = server.request
-    assert sent["model"] == "gpt-6-luna"
-    assert sent["reasoning_effort"] == "none"
-    assert sent["max_completion_tokens"] == 4096 and "max_tokens" not in sent
+    assert sent["model"] == "gemini-3.5-flash-lite"
+    assert sent["reasoning_effort"] == "low"
+    assert sent["max_completion_tokens"] == 8192 and "max_tokens" not in sent
     schema = sent["response_format"]["json_schema"]
     assert schema["strict"] is True
     assert (provider.input_tokens, provider.output_tokens) == (10, 50)
@@ -118,7 +118,7 @@ def test_reasoning_that_uses_up_the_budget_is_a_clear_failure(server, content):
     server.message = {"content": content}
     provider, error = call()
     assert isinstance(error, ProviderIncompleteResponseError)
-    assert "output limit of 4096 tokens, 45 of them on reasoning" in str(error)
+    assert "output limit of 8192 tokens, 45 of them on reasoning" in str(error)
     assert provider.output_tokens == 50  # the billed tokens are still counted
 
 
@@ -142,7 +142,7 @@ def test_errors_and_logs_hold_no_key_document_or_response_text(server, caplog):
     server.status = 400
     error = call()[1]
     assert type(error) is ProviderRequestError
-    assert str(error) == "OpenAI API error (status 400)."
+    assert str(error) == "AI service error (status 400)."
     server.status, server.reasoning = 200, 7
     call()
     assert "7 reasoning tokens" in caplog.text
@@ -168,10 +168,15 @@ def test_address_comes_from_the_settings(server, monkeypatch):
     assert result.key_findings and server.request["model"] == "local-model"
 
 
-def test_empty_address_means_openai_and_others_are_checked(monkeypatch):
+def test_empty_address_means_gemini_and_others_are_checked(monkeypatch):
     monkeypatch.setenv("OPENAI_BASE_URL", "")
     provider = OpenAIAnalysisProvider(make_settings(openai_api_key=KEY))
-    assert str(provider._get_client().base_url) == "https://api.openai.com/v1/"
+    assert str(provider._get_client().base_url) == (
+        "https://generativelanguage.googleapis.com/v1beta/openai/"
+    )
+    assert provider.provider_name == "gemini"
+    local = make_settings(openai_base_url="http://localhost:11434/v1")
+    assert OpenAIAnalysisProvider(local).provider_name == "custom"
     with pytest.raises(ValueError, match="OPENAI_BASE_URL"):
         make_settings(openai_base_url="localhost:11434")
 

@@ -112,10 +112,13 @@ def test_per_operation_timeout_must_be_below_deadline(timeout):
 
 def test_lease_must_exceed_deadline_by_margin():
     with pytest.raises(ValidationError, match="ANALYSIS_LEASE_SECONDS"):
-        Settings(_env_file=None, openai_call_deadline_seconds=120, analysis_lease_seconds=179)
+        Settings(_env_file=None, openai_timeout=60, openai_call_deadline_seconds=120,
+                 analysis_lease_seconds=179)
     with pytest.raises(ValidationError, match="ANALYSIS_LEASE_SECONDS"):
-        Settings(_env_file=None, openai_call_deadline_seconds=120, analysis_lease_seconds=120)
-    ok = Settings(_env_file=None, openai_call_deadline_seconds=120, analysis_lease_seconds=180)
+        Settings(_env_file=None, openai_timeout=60, openai_call_deadline_seconds=120,
+                 analysis_lease_seconds=120)
+    ok = Settings(_env_file=None, openai_timeout=60, openai_call_deadline_seconds=120,
+                 analysis_lease_seconds=180)
     assert ok.analysis_lease_seconds - ok.openai_call_deadline_seconds == LEASE_SAFETY_MARGIN_SECONDS
 
 
@@ -127,8 +130,8 @@ def test_deadline_and_lease_must_be_positive(field):
 
 def test_defaults_satisfy_the_lease_relationship():
     settings = Settings(_env_file=None)
-    assert settings.openai_timeout == 60
-    assert settings.openai_call_deadline_seconds == 120
+    assert settings.openai_timeout == 120
+    assert settings.openai_call_deadline_seconds == 180
     assert settings.analysis_lease_seconds == 300
     assert settings.openai_timeout < settings.openai_call_deadline_seconds
     assert (

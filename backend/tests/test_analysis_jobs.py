@@ -120,10 +120,10 @@ def test_transient_failure_repeats_only_the_failed_call(client, small_chunks, no
 
 
 def test_transient_failures_give_up(client, queued, no_sleep):
-    provider = FakeProvider(error=ProviderTransientError("OpenAI API error (status 503)."))
+    provider = FakeProvider(error=ProviderTransientError("AI service error (status 503)."))
     work(provider)
     assert provider.calls == 3 and no_sleep == [5, 20]
-    assert _get(client, queued)["error_message"] == "OpenAI API error (status 503)."
+    assert _get(client, queued)["error_message"] == "AI service error (status 503)."
 
 
 def test_unexpected_error_text_is_not_shown(client, queued, monkeypatch):

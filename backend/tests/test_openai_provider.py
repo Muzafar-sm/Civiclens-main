@@ -24,6 +24,7 @@ def _settings(**overrides) -> Settings:
     values = {
         "openai_api_key": "sk-test",
         "openai_model": "gpt-4o-mini",
+        "openai_base_url": "https://api.openai.com/v1",
         "openai_timeout": 30.0,
         "_env_file": None,
     }

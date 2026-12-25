@@ -22,8 +22,8 @@ x-backend-env: &backend-env
   SESSION_COOKIE_NAME: __Host-civiclens_session
   # The API estimates cost before queueing, so it needs the worker's model settings.
   OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
-  OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6-luna}
-  OPENAI_REASONING_EFFORT: ${OPENAI_REASONING_EFFORT-none}
+  OPENAI_MODEL: ${OPENAI_MODEL:-gemini-3.5-flash-lite}
+  OPENAI_REASONING_EFFORT: ${OPENAI_REASONING_EFFORT-low}
   OPENAI_INPUT_PRICE: ${OPENAI_INPUT_PRICE:-}
   OPENAI_OUTPUT_PRICE: ${OPENAI_OUTPUT_PRICE:-}
   ANALYSIS_MAX_COST_USD: ${ANALYSIS_MAX_COST_USD:-1.0}
@@ -83,11 +83,11 @@ services:
     <<: *backend
     environment:
       <<: *backend-env
-      # Only the worker holds the provider key.
+      # Only the worker holds the Gemini key.
       OPENAI_API_KEY: ${OPENAI_API_KEY:?set it in deploy/production.env}
     command: ["python", "-m", "app.worker"]
     # Longer than OPENAI_CALL_DEADLINE_SECONDS, so a paid call can finish.
-    stop_grace_period: 150s
+    stop_grace_period: 210s
     deploy:
       replicas: ${ANALYSIS_WORKERS:-2}
     depends_on:

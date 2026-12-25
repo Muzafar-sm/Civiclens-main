@@ -2,7 +2,7 @@
 
 **Status: not measured.** No real model has been scored and nobody has reviewed the expected answers.
 
-The default model is now `gpt-6-luna`. This evaluation would be its first real call from CivicLens.
+The default model is `gemini-3.5-flash-lite`.
 
 ## Run it
 
@@ -21,7 +21,7 @@ The default model is now `gpt-6-luna`. This evaluation would be its first real c
 
 It exits with an error unless every threshold is met and the dataset is reviewed.
 
-**Cost:** 12 calls, about 13,400 tokens in and at most 49,152 out. That is under $0.05 at the listed price of `gpt-6-luna`. A 429 or 5xx answer can repeat a call up to twice.
+**Cost:** 10 calls, about 11,600 tokens in and at most 81,920 out. That is under $0.25 at the paid price of `gemini-3.5-flash-lite`. A 429 or 5xx answer can repeat a call up to twice.
 
 **Safety:** the harness does not open the CivicLens database or document storage. It logs no document text and never prints the key. Two things to avoid: `OPENAI_LOG=debug` makes OpenAI's own library log full requests, and `report.json` contains the findings, so protect it if you add real documents.
 
@@ -70,7 +70,7 @@ python -m evaluation.answers                 # retrieval only: free, no key
 OPENAI_API_KEY=... python -m evaluation.answers --spend-money --output answers.json
 ```
 
-It uses a throwaway PostgreSQL cluster (`--pg-bin` sets where its programs are). The paid run makes at most 18 calls and costs under $0.05 with `gpt-6-luna`.
+It uses a throwaway PostgreSQL cluster (`--pg-bin` sets where its programs are). The paid run makes at most 18 calls and costs under $0.45 with `gemini-3.5-flash-lite`.
 
 | Metric | Calculation | Minimum |
 |---|---|---|

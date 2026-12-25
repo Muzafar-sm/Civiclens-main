@@ -15,7 +15,7 @@ docker compose up --build
 docker compose exec backend python -m app.cli users create --email you@example.org
 ```
 
-Open http://localhost:3000 and sign in. To run analyses, put `OPENAI_API_KEY=...` in a `.env` file first. Document text is then sent to OpenAI.
+Open http://localhost:3000 and sign in. To run analyses, put `OPENAI_API_KEY=your-gemini-key` in a `.env` file first ([get a key](https://aistudio.google.com/apikey)). Document text is then sent to Google Gemini. On its free plan, use public documents only: Google uses the text to improve its products.
 
 ## Documentation
 

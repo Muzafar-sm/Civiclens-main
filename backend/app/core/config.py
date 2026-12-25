@@ -24,24 +24,32 @@ _POSTGRES_SCHEMES = ("postgresql://", "postgresql+psycopg2://")
 _DEFAULT_DOCUMENT_STORAGE_DIR = _REPO_ROOT / ".data" / "documents"
 _DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 # Configurable default; override with OPENAI_MODEL. Not assumed permanently valid.
-_DEFAULT_OPENAI_MODEL = "gpt-6-luna"
-# USD per million (input, output) tokens, read from OpenAI's price list on
-# 2026-12-24. Used only to estimate cost before an analysis starts.
-_MODEL_PRICES = {"gpt-6-luna": (0.10, 0.50), "gpt-4o-mini": (0.15, 0.60)}
-_DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
-_DEFAULT_OPENAI_TIMEOUT = 60.0
+_DEFAULT_OPENAI_MODEL = "gemini-3.5-flash-lite"
+# USD per million (input, output) tokens on the paid plans, read from Google's price
+# list on 2026-12-25 and OpenAI's on 2026-12-24. Used only to estimate cost before an
+# analysis starts.
+_MODEL_PRICES = {
+    "gemini-3.5-flash-lite": (0.30, 2.50),
+    "gpt-6-luna": (0.10, 0.50),
+    "gpt-4o-mini": (0.15, 0.60),
+}
+# Google Gemini, through its OpenAI-compatible API. The OPENAI_ settings keep their
+# names because they configure that API, whichever service offers it.
+_DEFAULT_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+_DEFAULT_OPENAI_TIMEOUT = 120.0
 # Hard wall-clock limit for one provider call (no SDK retries). See Stage 4.
-_DEFAULT_OPENAI_CALL_DEADLINE = 120.0
+_DEFAULT_OPENAI_CALL_DEADLINE = 180.0
 # Processing lease: must outlive one provider call by at least this margin.
 LEASE_SAFETY_MARGIN_SECONDS = 60
 _DEFAULT_ANALYSIS_LEASE_SECONDS = 300
 # Conservative analysis-engine defaults (Phase 1D.2). Character-based chunking.
-_DEFAULT_ANALYSIS_CHUNK_SIZE = 4000
+_DEFAULT_ANALYSIS_CHUNK_SIZE = 8000
 _DEFAULT_ANALYSIS_CHUNK_OVERLAP = 400
-# About 150 pages of 3,000 characters.
+# More than 300 pages of 3,000 characters. The cost limit is usually reached first.
 _DEFAULT_ANALYSIS_MAX_CHUNKS = 150
 _DEFAULT_ANALYSIS_MAX_PROVIDER_CALLS = 151
-_DEFAULT_ANALYSIS_MAX_OUTPUT_TOKENS = 4096
+# Includes the thinking of Gemini 3 models, which cannot be switched off.
+_DEFAULT_ANALYSIS_MAX_OUTPUT_TOKENS = 8192
 _DEFAULT_ANALYSIS_CHARS_PER_TOKEN = 4.0
 # Server-side sessions (Phase 1D.6). Cookie value is an opaque random token.
 _DEFAULT_SESSION_COOKIE_NAME = "civiclens_session"
@@ -110,12 +118,12 @@ class Settings(BaseSettings):
     # Any service with an OpenAI-compatible API, such as Ollama on this computer.
     # Document text is sent to this address.
     openai_base_url: str = _DEFAULT_OPENAI_BASE_URL
-    # "none" keeps the output budget for the answer. Set it empty for a model that
-    # does not accept the parameter, such as gpt-4o-mini.
     # Context size of the model. 0: unknown. Some local services cut longer input
     # without an error, so set it for them and such a request is refused instead.
     openai_context_tokens: int = 0
-    openai_reasoning_effort: Literal["", "none", "minimal", "low", "medium", "high"] = "none"
+    # Thinking counts towards the output limit. Gemini 3 models do not accept "none". Set
+    # it empty for a model that does not accept the parameter, such as gpt-4o-mini.
+    openai_reasoning_effort: Literal["", "none", "minimal", "low", "medium", "high"] = "low"
     openai_timeout: float = _DEFAULT_OPENAI_TIMEOUT
     # Total wall-clock deadline per provider call, enforced by closing the client.
     openai_call_deadline_seconds: float = _DEFAULT_OPENAI_CALL_DEADLINE

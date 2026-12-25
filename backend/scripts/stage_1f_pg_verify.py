@@ -267,6 +267,8 @@ def main() -> None:
     with temporary_cluster(pg_bin_argument(), PORT) as url:
         os.environ.update(
             DATABASE_URL=url, OPENAI_API_KEY="stub",
+            # About one part per page, whatever the defaults and prices are.
+            ANALYSIS_CHUNK_SIZE="4000", ANALYSIS_MAX_COST_USD="10",
             OPENAI_BASE_URL=f"http://127.0.0.1:{stub.server_port}/v1",
         )
         verify(url)
