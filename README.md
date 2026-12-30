@@ -1,21 +1,47 @@
 # CivicLens
 
-CivicLens analyses government documents. Upload a policy, report or notification and get a summary, key findings, entities, dates, figures and topics. Each finding keeps a quotation that is checked against the document.
+CivicLens helps you read government documents. Upload a policy, report or notification, then:
+
+- **Analyse it:** get a summary, key findings, entities, dates, figures and topics.
+- **Ask questions:** about one document, beside its analysis, or about all your documents.
+- **Search:** find passages by their words.
+
+Findings and answers keep quotations that are checked against the document, and an answer links each one to its place in the text.
 
 https://github.com/user-attachments/assets/960659a9-1b26-4db6-83b5-ae9b03a8320c
 
-**Status:** not yet in production. Search and question answering work, but no AI model has been measured on the evaluation set yet.
+**Status:** not yet in production. Everything above works, but no AI model has been measured on the evaluation set yet.
+
+## Built with
+
+| Part | Technology |
+|---|---|
+| Website | Next.js, React, TypeScript, Tailwind CSS |
+| API and workers | Python, FastAPI, SQLAlchemy, Alembic |
+| Database, search and job queue | PostgreSQL |
+| AI | Google Gemini, or any service with an OpenAI-compatible API |
+| Running it | Docker Compose, with Caddy for HTTPS in production |
 
 ## Run it locally
 
-You need Docker.
+You need Docker and a [Gemini API key](https://aistudio.google.com/apikey). Without a key, upload and search still work.
 
-```sh
-docker compose up --build
-docker compose exec backend python -m app.cli users create --email you@example.org
-```
+1. Create a file named `.env` in the project folder:
 
-Open http://localhost:3000 and sign in. To run analyses, put `OPENAI_API_KEY=your-gemini-key` in a `.env` file first ([get a key](https://aistudio.google.com/apikey)). Document text is then sent to Google Gemini. On its free plan, use public documents only: Google uses the text to improve its products.
+   ```
+   OPENAI_API_KEY=your-gemini-key
+   ```
+
+2. Start CivicLens, then create your account. The second command asks for a password.
+
+   ```sh
+   docker compose up --build -d
+   docker compose exec backend python -m app.cli users create --email you@example.org
+   ```
+
+3. Open http://localhost:3000 and sign in.
+
+Analyses and questions send document text to Google Gemini. On its free plan, use public documents only: Google uses the text to improve its products.
 
 ## Documentation
 
