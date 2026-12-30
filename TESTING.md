@@ -1,6 +1,6 @@
 # Testing
 
-No automated test calls OpenAI, needs a GPU, or connects to an existing database.
+No automated test calls Gemini or any other AI service, needs a GPU, or connects to an existing database.
 
 ## Backend
 
